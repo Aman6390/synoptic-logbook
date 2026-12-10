@@ -7,8 +7,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,6 +22,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +42,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -83,21 +91,32 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +130,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------
@@ -628,6 +649,19 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
         if (key == lastKey) requesters[key] to null
         else requesters[key] to { advance(key) }
 
+    var shortTapUnlockHintTrigger by remember { mutableStateOf(0) }
+    var showShortTapUnlockHint by remember { mutableStateOf(false) }
+
+    LaunchedEffect(shortTapUnlockHintTrigger, vm.isScreenLocked.value) {
+        if (shortTapUnlockHintTrigger > 0 && vm.isScreenLocked.value) {
+            showShortTapUnlockHint = true
+            delay(1800L)
+            showShortTapUnlockHint = false
+        } else {
+            showShortTapUnlockHint = false
+        }
+    }
+
     CompositionLocalProvider(LocalIsScreenLocked provides vm.isScreenLocked.value) {
         Box(Modifier.fillMaxSize()) {
             Column(
@@ -688,38 +722,17 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                                     )
                                 }
                             }
-                            // Dedicated Prominent One-Tap Screen Lock Pill Button
-                            Surface(
-                                onClick = { vm.toggleScreenLock() },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (vm.isScreenLocked.value) Color(0xFF00E5FF).copy(alpha = 0.22f) else if (isGlassDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (vm.isScreenLocked.value) Color(0xFF00E5FF) else if (isGlassDark) Color.White.copy(alpha = 0.18f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                                ),
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        if (vm.isScreenLocked.value) Icons.Filled.Lock else IconLockOpen,
-                                        contentDescription = if (vm.isScreenLocked.value) "Unlock screen" else "Lock screen",
-                                        tint = if (vm.isScreenLocked.value) Color(0xFF00E5FF) else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = if (vm.isScreenLocked.value) "LOCKED" else "LOCK",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.5.sp
-                                        ),
-                                        color = if (vm.isScreenLocked.value) Color(0xFF00E5FF) else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
+                            // Screen Lock Pill: 1-Tap to Lock, 2-Second Hold to Unlock
+                            ScreenLockPillButton(
+                                isLocked = vm.isScreenLocked.value,
+                                isGlassDark = isGlassDark,
+                                onLock = {
+                                    focusManager.clearFocus()
+                                    vm.lockScreen()
+                                },
+                                onUnlock = { vm.unlockScreen() },
+                                onShortTapWhileLocked = { shortTapUnlockHintTrigger++ }
+                            )
                         }
                     }
                 }
@@ -783,10 +796,26 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
 
                 // Locked Banner Indicator
                 if (vm.isScreenLocked.value) {
+                    val bannerScale by animateFloatAsState(
+                        targetValue = if (showShortTapUnlockHint) 1.02f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "lockBannerPulse"
+                    )
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color(0xFF00E5FF).copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                scaleX = bannerScale
+                                scaleY = bannerScale
+                            },
+                        color = Color(0xFF00E5FF).copy(alpha = if (showShortTapUnlockHint) 0.22f else 0.12f),
+                        border = BorderStroke(
+                            1.dp,
+                            Color(0xFF00E5FF).copy(alpha = if (showShortTapUnlockHint) 0.9f else 0.45f)
+                        ),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
@@ -802,10 +831,14 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                "SCREEN LOCKED • TOUCH FROZEN • TAP PADLOCK TO UNLOCK",
+                                text = if (showShortTapUnlockHint) {
+                                    "HOLD LOCKED BUTTON FOR 2 SECONDS TO UNLOCK"
+                                } else {
+                                    "SCREEN LOCKED • HOLD LOCKED 2s TO UNLOCK"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.6.sp
+                                    letterSpacing = 0.5.sp
                                 ),
                                 color = Color(0xFF00E5FF)
                             )
@@ -1555,8 +1588,165 @@ private fun SelectionDialog(
 }
 
 // ---------------------------------------------------------------------------
-// Top capsule
+// Top bar lock pill & synoptic hour capsule
 // ---------------------------------------------------------------------------
+@Composable
+private fun ScreenLockPillButton(
+    isLocked: Boolean,
+    isGlassDark: Boolean,
+    onLock: () -> Unit,
+    onUnlock: () -> Unit,
+    onShortTapWhileLocked: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val holdProgress = remember { Animatable(0f) }
+    var isHoldingToUnlock by remember { mutableStateOf(false) }
+    var isPressed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isLocked) {
+        isHoldingToUnlock = false
+        isPressed = false
+        holdProgress.snapTo(0f)
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f),
+        label = "lockPillScale"
+    )
+
+    val remainingSeconds = unlockRemainingSeconds(holdProgress.value)
+    val labelText = when {
+        !isLocked -> "LOCK"
+        isHoldingToUnlock -> "HOLD ${remainingSeconds}s"
+        else -> "LOCKED"
+    }
+
+    val bgColor = when {
+        isLocked -> GlassHudCyan.copy(alpha = 0.22f)
+        isGlassDark -> Color.White.copy(alpha = 0.08f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    }
+    val borderColor = when {
+        isLocked -> GlassHudCyan
+        isGlassDark -> Color.White.copy(alpha = 0.18f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+    }
+    val contentTint = if (isLocked) GlassHudCyan else MaterialTheme.colorScheme.onSurface
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .height(32.dp)
+            .widthIn(min = 82.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(RoundedCornerShape(16.dp))
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = if (isLocked) {
+                    "Screen locked. Press and hold for 2 seconds to unlock."
+                } else {
+                    "Lock screen"
+                }
+                onClick(label = if (isLocked) "Unlock screen" else "Lock screen") {
+                    if (!isLocked) onLock() else onShortTapWhileLocked()
+                    true
+                }
+            }
+            .pointerInput(isLocked) {
+                coroutineScope {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        isPressed = true
+                        if (!isLocked) {
+                            val up = waitForUpOrCancellation()
+                            isPressed = false
+                            if (up != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onLock()
+                            }
+                        } else {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            isHoldingToUnlock = true
+                            var unlocked = false
+                            val holdJob = launch {
+                                holdProgress.snapTo(0f)
+                                holdProgress.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(
+                                        durationMillis = UNLOCK_HOLD_DURATION_MS.toInt(),
+                                        easing = LinearEasing
+                                    )
+                                )
+                                unlocked = true
+                                isHoldingToUnlock = false
+                                isPressed = false
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                holdProgress.snapTo(0f)
+                                onUnlock()
+                            }
+                            waitForUpOrCancellation()
+                            isPressed = false
+                            if (!unlocked) {
+                                holdJob.cancel()
+                                isHoldingToUnlock = false
+                                onShortTapWhileLocked()
+                                launch {
+                                    holdProgress.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (isLocked && holdProgress.value > 0f) {
+                Box(
+                    modifier = Modifier.matchParentSize(),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(holdProgress.value)
+                            .background(GlassHudCyan.copy(alpha = 0.55f))
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.padding(horizontal = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = if (isLocked) Icons.Filled.Lock else IconLockOpen,
+                    contentDescription = null,
+                    tint = if (isHoldingToUnlock) Color.White else contentTint,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = labelText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.4.sp
+                    ),
+                    color = if (isHoldingToUnlock) Color.White else contentTint,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun SynopticHourCapsule(
     hourText: String,

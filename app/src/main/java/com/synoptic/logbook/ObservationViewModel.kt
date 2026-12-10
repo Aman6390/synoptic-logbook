@@ -83,6 +83,22 @@ fun formatDifference(a: String, b: String): String {
            else String.format(Locale.US, "%.1f", diff)
 }
 
+const val UNLOCK_HOLD_DURATION_MS = 2000L
+
+/** Clamps hold progress into 0f..1f for the 2-second delayed unlock gesture. */
+fun unlockHoldFraction(elapsedMs: Long, durationMs: Long = UNLOCK_HOLD_DURATION_MS): Float {
+    if (durationMs <= 0L) return 1f
+    if (elapsedMs <= 0L) return 0f
+    return (elapsedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+}
+
+/** Remaining whole seconds (ceiling) while holding to unlock. */
+fun unlockRemainingSeconds(progress: Float, durationMs: Long = UNLOCK_HOLD_DURATION_MS): Int {
+    val clamped = progress.coerceIn(0f, 1f)
+    val remainingMs = ((1f - clamped) * durationMs).toLong()
+    return ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+}
+
 // ---------------------------------------------------------------------------
 // ViewModel: owns ALL sheet state + persistence logic. The UI only observes.
 // ---------------------------------------------------------------------------
@@ -107,8 +123,16 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
 
     private val dao = AppDatabase.getInstance(app).observationDao()
 
-    // ---------- One-Tap Screen Lock (Keep Screen On & Freeze Inputs) ----------
+    // ---------- Screen Lock (1-Tap Lock, 2-Second Hold to Unlock) ----------
     val isScreenLocked = mutableStateOf(false)
+
+    fun lockScreen() {
+        isScreenLocked.value = true
+    }
+
+    fun unlockScreen() {
+        isScreenLocked.value = false
+    }
 
     fun toggleScreenLock() {
         isScreenLocked.value = !isScreenLocked.value
