@@ -9,3 +9,7 @@ local.properties
 # IDE
 .idea/
 *.iml
+
+# Signing keystores
+*.jks
+*.keystore

@@ -1,7 +1,17 @@
 package com.synoptic.logbook
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.util.Calendar
 import java.util.Locale
@@ -59,5 +69,96 @@ class SynopticHourSessionTest {
         assertEquals("0.0", formatDifference("820.0", "820.0"))
         assertEquals("", formatDifference("", "820.0"))
         assertEquals("", formatDifference("820.0", ""))
+    }
+
+    @Test
+    fun testCrossHourPersistTargetIdNeverReusesPreviousHourId() = runBlocking {
+        val store = linkedMapOf<Long, WeatherObservationEntity>()
+        var nextId = 1L
+        val fakeDao = object : ObservationDao {
+            override suspend fun insert(observation: WeatherObservationEntity): Long {
+                val id = if (observation.id == 0L) nextId++ else observation.id
+                store[id] = observation.copy(id = id)
+                return id
+            }
+
+            override suspend fun findByDateAndHour(dateUtc: String, hour: String): WeatherObservationEntity? =
+                store.values.firstOrNull { it.dateUtc == dateUtc && it.synopticHourUtc == hour }
+
+            override suspend fun deleteById(id: Long) {
+                store.remove(id)
+            }
+
+            override fun observeAll(): Flow<List<WeatherObservationEntity>> =
+                MutableStateFlow(store.values.toList())
+        }
+
+        // Save 0300 UTC observation for 14122026
+        val id0300 = fakeDao.insert(
+            WeatherObservationEntity(
+                id = resolvePersistTargetId(fakeDao.findByDateAndHour("14122026", "0300")),
+                dateUtc = "14122026",
+                synopticHourUtc = "0300",
+                dryBulbC = "24.0"
+            )
+        )
+
+        // Switching to 0600 UTC on the same dateUtc must resolve targetId = 0L (new row, not id0300)
+        val existing0600 = fakeDao.findByDateAndHour("14122026", "0600")
+        assertNull(existing0600)
+        val targetId0600 = resolvePersistTargetId(existing0600)
+        assertEquals(0L, targetId0600)
+
+        val id0600 = fakeDao.insert(
+            WeatherObservationEntity(
+                id = targetId0600,
+                dateUtc = "14122026",
+                synopticHourUtc = "0600",
+                dryBulbC = "28.0"
+            )
+        )
+
+        assertNotEquals(id0300, id0600)
+        assertEquals("24.0", fakeDao.findByDateAndHour("14122026", "0300")?.dryBulbC)
+        assertEquals("28.0", fakeDao.findByDateAndHour("14122026", "0600")?.dryBulbC)
+    }
+
+    @Test
+    fun testManualOverridePreservedAcrossAsyncSnapshotFlow() = runBlocking {
+        val dryBulb = mutableStateOf("")
+        val wetBulb = mutableStateOf("")
+        val dewPoint = mutableStateOf("")
+        val loadedPsychroInputs = mutableStateOf<Pair<String, String>?>(null)
+
+        // Simulate synchronous loadRecord() writing inputs + manual override dewPoint before async emission
+        Snapshot.withMutableSnapshot {
+            loadedPsychroInputs.value = "25.0" to "22.0"
+            dryBulb.value = "25.0"
+            wetBulb.value = "22.0"
+            dewPoint.value = "21.3" // manual override instead of table 20.7
+        }
+
+        val emissions = mutableListOf<Triple<String, String, Pair<String, String>?>>()
+        val collector = launch {
+            snapshotFlow { Triple(dryBulb.value, wetBulb.value, loadedPsychroInputs.value) }
+                .take(2)
+                .toList(emissions)
+        }
+
+        // Wait until first emission arrives asynchronously (analogous to loadRecord completing before collectLatest runs)
+        while (emissions.isEmpty()) {
+            kotlinx.coroutines.yield()
+        }
+        val first = emissions[0]
+        assertEquals(true, shouldSkipLoadedAutoCalc(first.first, first.second, first.third))
+        assertEquals("21.3", dewPoint.value)
+
+        // Subsequent user edit invalidates baseline and allows recalculation
+        Snapshot.withMutableSnapshot {
+            dryBulb.value = "25.5"
+        }
+        collector.join()
+        val second = emissions[1]
+        assertEquals(false, shouldSkipLoadedAutoCalc(second.first, second.second, second.third))
     }
 }

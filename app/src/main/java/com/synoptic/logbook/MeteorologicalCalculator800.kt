@@ -286,14 +286,13 @@ object MeteorologicalCalculator800 {
      * Floors odd decimals to the nearest even 0.2 increment (e.g. 17.9 -> 17.8, 15.7 -> 15.6, -14.7 -> -14.6).
      */
     fun roundToNearestPointTwo(value: Double): Double {
-        val valStr = String.format(Locale.US, "%.1f", value)
-        val parts = valStr.split('.')
-        val integerPart = parts[0]
-        var dec = parts[1].toInt()
-        if (dec % 2 != 0) {
-            dec -= 1
+        val tenths = (value * 10.0).roundToInt()
+        val evenTenths = if (tenths % 2 != 0) {
+            if (tenths > 0) tenths - 1 else tenths + 1
+        } else {
+            tenths
         }
-        return "$integerPart.$dec".toDouble()
+        return if (evenTenths == 0) 0.0 else evenTenths / 10.0
     }
 
     /**
@@ -380,20 +379,21 @@ object MeteorologicalCalculator800 {
         val col = nearestEvenSlp.toInt().toString()
 
         val baseMslp = row.values[col] ?: return null
-        val nextCol = (nearestEvenSlp.toInt() + 2).toString()
-        val nextMslp = row.values[nextCol] ?: return null
-
-        val mslpDiff = (nextMslp - baseMslp).roundToInt()
         val pressureDiff = ((originalSlp - nearestEvenSlp) * 10.0).roundToInt() / 10.0
 
         if (pressureDiff == 0.0) {
             return baseMslp
         }
 
+        val nextCol = (nearestEvenSlp.toInt() + 2).toString()
+        val nextMslp = row.values[nextCol] ?: return null
+
+        val mslpDiff = (nextMslp - baseMslp).roundToInt()
         val pressureDiffKey = String.format(Locale.US, "%.1f", pressureDiff)
         val diffCol = mslpDiff.toString()
 
-        val correction = corrections[pressureDiffKey]?.get(diffCol) ?: return null
+        val correction = corrections[pressureDiffKey]?.get(diffCol)
+            ?: ((mslpDiff * pressureDiff / 2.0) * 10.0).roundToInt() / 10.0
         return baseMslp + correction
     }
 }

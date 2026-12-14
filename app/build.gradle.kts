@@ -1,8 +1,21 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("com.google.devtools.ksp")
 }
+
+val localSigningProps = Properties().apply {
+    val lpFile = rootProject.file("local.properties")
+    if (lpFile.exists()) {
+        lpFile.inputStream().use { load(it) }
+    }
+}
+
+fun signingProp(name: String): String? =
+    System.getenv(name)?.takeIf { it.isNotBlank() }
+        ?: localSigningProps.getProperty(name)?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.synoptic.logbook"
@@ -18,10 +31,16 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("synoptic_release.jks")
-            storePassword = "synoptic123"
-            keyAlias = "synoptic"
-            keyPassword = "synoptic123"
+            val ksPath = signingProp("KEYSTORE_PATH")
+            val ksPass = signingProp("KEYSTORE_PASSWORD")
+            val kAlias = signingProp("KEY_ALIAS")
+            val kPass = signingProp("KEY_PASSWORD")
+            if (ksPath != null && ksPass != null && kAlias != null && kPass != null) {
+                storeFile = rootProject.file(ksPath).takeIf { it.exists() } ?: file(ksPath)
+                storePassword = ksPass
+                keyAlias = kAlias
+                keyPassword = kPass
+            }
         }
     }
 
@@ -32,7 +51,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile != null) {
+                signingConfig = releaseSigning
+            }
         }
     }
 

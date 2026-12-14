@@ -256,6 +256,14 @@ fun resolveThemeMode(savedKey: String?, legacyDarkTheme: Boolean): AppThemeMode 
     return if (legacyDarkTheme) AppThemeMode.GLASS_HUD else AppThemeMode.LIGHT
 }
 
+internal fun resolvePersistTargetId(existing: WeatherObservationEntity?): Long = existing?.id ?: 0L
+
+internal fun shouldSkipLoadedAutoCalc(
+    firstInput: String,
+    secondInput: String,
+    loadedBaseline: Pair<String, String>?
+): Boolean = loadedBaseline != null && firstInput == loadedBaseline.first && secondInput == loadedBaseline.second
+
 enum class CustomFieldType {
     DECIMAL,
     INTEGER,
@@ -661,7 +669,8 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
         ValidationLimits.save(getApplication(), newLimits)
     }
 
-    private var isLoadingRecord = false
+    private val loadedPsychroInputs = mutableStateOf<Pair<String, String>?>(null)
+    private val loadedBaroInputs = mutableStateOf<Pair<String, String>?>(null)
 
     // Physical Sanity Checks
     // 1. Wet Bulb <= Dry Bulb
@@ -926,9 +935,10 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
 
         // Reactive 800mb Psychrometric Calculation (Dry Bulb + Wet Bulb -> Dew Point, RH%, VP)
         viewModelScope.launch {
-            snapshotFlow { dryBulb.value to wetBulb.value }
-                .collectLatest { (dbStr, wbStr) ->
-                    if (isLoadingRecord) return@collectLatest
+            snapshotFlow { Triple(dryBulb.value, wetBulb.value, loadedPsychroInputs.value) }
+                .collectLatest { (dbStr, wbStr, loaded) ->
+                    if (shouldSkipLoadedAutoCalc(dbStr, wbStr, loaded)) return@collectLatest
+                    loadedPsychroInputs.value = null
                     val db = dbStr.trim().toDoubleOrNull()
                     val wb = wbStr.trim().toDoubleOrNull()
                     if (db != null && wb != null && wb <= db) {
@@ -950,9 +960,10 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
 
         // Reactive 800mb Barometric Reduction (Dry Bulb + SLP -> MSLP)
         viewModelScope.launch {
-            snapshotFlow { dryBulb.value to slp.value }
-                .collectLatest { (dbStr, slpStr) ->
-                    if (isLoadingRecord) return@collectLatest
+            snapshotFlow { Triple(dryBulb.value, slp.value, loadedBaroInputs.value) }
+                .collectLatest { (dbStr, slpStr, loaded) ->
+                    if (shouldSkipLoadedAutoCalc(dbStr, slpStr, loaded)) return@collectLatest
+                    loadedBaroInputs.value = null
                     val db = dbStr.trim().toDoubleOrNull()
                     val s = slpStr.trim().toDoubleOrNull()
                     if (db != null && s != null) {
@@ -1009,8 +1020,12 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
                     if (!hasData) return@collectLatest // never persist a blank sheet
                     if (signature == lastSavedSignature) return@collectLatest // skip if unchanged
                     delay(500)                        // debounce
-                    if (hasAnyData() && currentSignature(selectedDate, selectedHour) != lastSavedSignature) {
-                        persistCurrentSheet(selectedDate, selectedHour)
+                    saveMutex.withLock {
+                        val curDate = selectedDate
+                        val curHour = selectedHour
+                        if (hasAnyData() && currentSignature(curDate, curHour) != lastSavedSignature) {
+                            persistLocked(curDate, curHour)
+                        }
                     }
                 }
         }
@@ -1039,10 +1054,12 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun flushSave() {
         viewModelScope.launch {
-            val curDate = selectedDate
-            val curHour = selectedHour
-            if (hasAnyData() && currentSignature(curDate, curHour) != lastSavedSignature) {
-                persistCurrentSheet(curDate, curHour)
+            saveMutex.withLock {
+                val curDate = selectedDate
+                val curHour = selectedHour
+                if (hasAnyData() && currentSignature(curDate, curHour) != lastSavedSignature) {
+                    persistLocked(curDate, curHour)
+                }
             }
         }
     }
@@ -1051,40 +1068,50 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
      * Transitions between synoptic observation slots.
      * Guarantees zero data loss and zero data bleed:
      * 1. Safely flushes and saves any unsaved data from the current sheet to its own slot.
-     * 2. Sets the new active slot (date and hour).
-     * 3. Queries Room SQLite for that slot: loads existing record if present,
-     *    or presents a clean, blank sheet if no record exists yet.
+     * 2. Queries Room SQLite for the target slot before mutating active slot state.
+     * 3. Atomically updates slot metadata and loads the existing record or resets a clean sheet.
      */
-    suspend fun switchToSlot(targetDate: String, targetHour: String) {
-        // 1. Flush any pending unsaved changes on the current sheet to its own slot
-        val oldDate = activeSlotDate.value
-        val oldHour = activeSlotHour.value
-        if (hasAnyData() && currentSignature(oldDate, oldHour) != lastSavedSignature) {
-            persistCurrentSheet(oldDate, oldHour)
-        }
+    suspend fun switchToSlot(
+        targetDate: String,
+        targetHour: String,
+        newManualHour: String? = manualHour.value,
+        newManualDate: String? = manualDate.value
+    ) {
+        saveMutex.withLock {
+            // 1. Flush any pending unsaved changes on the current sheet to its own slot
+            val oldDate = selectedDate
+            val oldHour = selectedHour
+            if (hasAnyData() && currentSignature(oldDate, oldHour) != lastSavedSignature) {
+                persistLocked(oldDate, oldHour)
+            }
 
-        // 2. Switch active slot
-        activeSlotDate.value = targetDate
-        activeSlotHour.value = targetHour
+            // 2. Look up existing record for target slot before mutating slot state
+            val existing = dao.findByDateAndHour(targetDate, targetHour)
 
-        // 3. Look up existing record for target slot
-        val existing = dao.findByDateAndHour(targetDate, targetHour)
-        if (existing != null) {
-            viewIndex.value = records.value.indexOfFirst { it.id == existing.id }.takeIf { it >= 0 }
-            loadRecord(existing, preserveAuto = isAuto)
-        } else {
-            viewIndex.value = null
-            clearFieldsOnly()
-            editingId.value = null
-            editingDate.value = targetDate
-            lastSavedSignature = null
-            saveStatus.value = null
+            // 3. Atomically update slot state and load record or reset sheet
+            manualHour.value = newManualHour
+            manualDate.value = newManualDate
+            activeSlotDate.value = targetDate
+            activeSlotHour.value = targetHour
+
+            if (existing != null) {
+                viewIndex.value = records.value.indexOfFirst { it.id == existing.id }.takeIf { it >= 0 }
+                loadRecord(existing, preserveAuto = isAuto)
+            } else {
+                viewIndex.value = null
+                clearFieldsOnly()
+                editingId.value = null
+                editingDate.value = targetDate
+                lastSavedSignature = null
+                saveStatus.value = null
+            }
         }
     }
 
     /** Clears all input field values without altering session slot metadata. */
     fun clearFieldsOnly() {
-        isLoadingRecord = true
+        loadedPsychroInputs.value = "" to ""
+        loadedBaroInputs.value = "" to ""
         listOf(
             dryBulb, wetBulb, dewPoint, rh, vapourPressure,
             windSpeed, windDirection, totalCloud, visibility,
@@ -1096,12 +1123,12 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
         ).forEach { it.value = "" }
         remarks.value = ""
         customFieldValues.clear()
-        isLoadingRecord = false
     }
 
     // ---------- Record navigation ----------
     fun loadRecord(e: WeatherObservationEntity, preserveAuto: Boolean = false) {
-        isLoadingRecord = true
+        loadedPsychroInputs.value = e.dryBulbC to e.wetBulbC
+        loadedBaroInputs.value = e.dryBulbC to e.slp
         dryBulb.value = e.dryBulbC
         wetBulb.value = e.wetBulbC
         dewPoint.value = e.dewPointC
@@ -1139,7 +1166,6 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
         activeSlotDate.value = e.dateUtc
         editingId.value = e.id
         editingDate.value = e.dateUtc
-        isLoadingRecord = false
         lastSavedSignature = currentSignature(e.dateUtc, e.synopticHourUtc)
     }
 
@@ -1158,22 +1184,35 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectHour(hour: String?) {
         viewModelScope.launch {
-            val targetHour = hour ?: synopticHourFor(System.currentTimeMillis())
-            val targetDate = if (hour == null) observationDateUtc(System.currentTimeMillis()) else selectedDate
-            manualHour.value = hour
+            val now = System.currentTimeMillis()
+            val targetHour = hour ?: synopticHourFor(now)
+            val targetDate = if (hour == null) observationDateUtc(now) else selectedDate
+            val newManualDate = if (hour == null) null else manualDate.value
             if (hour == null) {
-                manualDate.value = null
-                nowMillis.value = System.currentTimeMillis()
+                nowMillis.value = now
             }
-            switchToSlot(targetDate, targetHour)
+            switchToSlot(
+                targetDate = targetDate,
+                targetHour = targetHour,
+                newManualHour = hour,
+                newManualDate = newManualDate
+            )
         }
     }
 
     fun setManualDate(dateUtc: String?) {
         viewModelScope.launch {
-            val targetDate = dateUtc ?: observationDateUtc(System.currentTimeMillis())
-            manualDate.value = dateUtc
-            switchToSlot(targetDate, selectedHour)
+            val now = System.currentTimeMillis()
+            val targetDate = dateUtc ?: observationDateUtc(now)
+            if (dateUtc == null) {
+                nowMillis.value = now
+            }
+            switchToSlot(
+                targetDate = targetDate,
+                targetHour = selectedHour,
+                newManualHour = manualHour.value,
+                newManualDate = dateUtc
+            )
         }
     }
 
@@ -1201,11 +1240,16 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (cur == 0) {
                 viewIndex.value = null
-                manualHour.value = null
-                manualDate.value = null
-                val liveHour = synopticHourFor(System.currentTimeMillis())
-                val liveDate = observationDateUtc(System.currentTimeMillis())
-                switchToSlot(liveDate, liveHour)
+                val now = System.currentTimeMillis()
+                val liveHour = synopticHourFor(now)
+                val liveDate = observationDateUtc(now)
+                nowMillis.value = now
+                switchToSlot(
+                    targetDate = liveDate,
+                    targetHour = liveHour,
+                    newManualHour = null,
+                    newManualDate = null
+                )
             } else {
                 val rec = records.value.getOrNull(cur - 1) ?: return@launch
                 viewIndex.value = cur - 1
@@ -1217,73 +1261,77 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Persistence (Thread-safe via saveMutex) ----------
     suspend fun persistCurrentSheet(targetDate: String, targetHour: String) {
         saveMutex.withLock {
-            if (!hasAnyData()) return
-            saving.value = true
-            saveStatus.value = "Saving…"
-            try {
-                val existing = dao.findByDateAndHour(targetDate, targetHour)
-                val targetId = existing?.id ?: editingId.value.takeIf { editingDate.value == targetDate } ?: 0L
+            persistLocked(targetDate, targetHour)
+        }
+    }
 
-                // Hidden-temps guard: sections 3 & 5 only apply at 0300/1200 UTC.
-                val isMain = targetHour == "0300" || targetHour == "1200"
-                val maxTempV = if (isMain) maxTemp.value else ""
-                val maxTempAfterSetV = if (isMain) maxTempAfterSet.value else ""
-                val minTempV = if (isMain) minTemp.value else ""
-                val minTempAfterSetV = if (isMain) minTempAfterSet.value else ""
-                val evaporationV = if (isMain) evaporation.value else ""
-                val waterTempV = if (isMain) waterTemp.value else ""
+    private suspend fun persistLocked(targetDate: String, targetHour: String) {
+        if (!hasAnyData()) return
+        saving.value = true
+        saveStatus.value = "Saving…"
+        try {
+            val existing = dao.findByDateAndHour(targetDate, targetHour)
+            val targetId = resolvePersistTargetId(existing)
 
-                val savedId = dao.insert(
-                    WeatherObservationEntity(
-                        id = targetId,
-                        dateUtc = targetDate,
-                        synopticHourUtc = targetHour,
-                        dryBulbC = dryBulb.value,
-                        wetBulbC = wetBulb.value,
-                        dewPointC = dewPoint.value,
-                        relativeHumidityPct = rh.value,
-                        vapourPressure = vapourPressure.value,
-                        windSpeedKt = windSpeed.value,
-                        windDirectionCode = windDirection.value,
-                        totalCloudAmount = totalCloud.value,
-                        visibilityCode = visibility.value,
-                        lowCloudType = lowCloudType.value,
-                        mediumCloudType = mediumCloudType.value,
-                        highCloudType = highCloudType.value,
-                        lowCloudAmount = lowCloudAmount.value,
-                        mediumCloudAmount = mediumCloudAmount.value,
-                        highCloudAmount = highCloudAmount.value,
-                        slp = slp.value,
-                        pastSlp = pastSlp.value,
-                        pressureChange = pressureChange,
-                        mslp = mslp.value,
-                        maxTempC = maxTempV,
-                        maxTempAfterSetC = maxTempAfterSetV,
-                        minTempC = minTempV,
-                        minTempAfterSetC = minTempAfterSetV,
-                        rainMm = rain.value,
-                        groundCondition = ground.value,
-                        evaporationMm = evaporationV,
-                        waterTempC = waterTempV,
-                        remarks = remarks.value,
-                        customFieldsJson = serializeCustomFieldsJson()
-                    )
+            // Hidden-temps guard: sections 3 & 5 only apply at 0300/1200 UTC.
+            val isMain = targetHour == "0300" || targetHour == "1200"
+            val maxTempV = if (isMain) maxTemp.value else ""
+            val maxTempAfterSetV = if (isMain) maxTempAfterSet.value else ""
+            val minTempV = if (isMain) minTemp.value else ""
+            val minTempAfterSetV = if (isMain) minTempAfterSet.value else ""
+            val evaporationV = if (isMain) evaporation.value else ""
+            val waterTempV = if (isMain) waterTemp.value else ""
+
+            val savedId = dao.insert(
+                WeatherObservationEntity(
+                    id = targetId,
+                    dateUtc = targetDate,
+                    synopticHourUtc = targetHour,
+                    dryBulbC = dryBulb.value,
+                    wetBulbC = wetBulb.value,
+                    dewPointC = dewPoint.value,
+                    relativeHumidityPct = rh.value,
+                    vapourPressure = vapourPressure.value,
+                    windSpeedKt = windSpeed.value,
+                    windDirectionCode = windDirection.value,
+                    totalCloudAmount = totalCloud.value,
+                    visibilityCode = visibility.value,
+                    lowCloudType = lowCloudType.value,
+                    mediumCloudType = mediumCloudType.value,
+                    highCloudType = highCloudType.value,
+                    lowCloudAmount = lowCloudAmount.value,
+                    mediumCloudAmount = mediumCloudAmount.value,
+                    highCloudAmount = highCloudAmount.value,
+                    slp = slp.value,
+                    pastSlp = pastSlp.value,
+                    pressureChange = pressureChange,
+                    mslp = mslp.value,
+                    maxTempC = maxTempV,
+                    maxTempAfterSetC = maxTempAfterSetV,
+                    minTempC = minTempV,
+                    minTempAfterSetC = minTempAfterSetV,
+                    rainMm = rain.value,
+                    groundCondition = ground.value,
+                    evaporationMm = evaporationV,
+                    waterTempC = waterTempV,
+                    remarks = remarks.value,
+                    customFieldsJson = serializeCustomFieldsJson()
                 )
-                editingId.value = savedId
-                editingDate.value = targetDate
-                lastSavedSignature = currentSignature(targetDate, targetHour)
+            )
+            editingId.value = savedId
+            editingDate.value = targetDate
+            lastSavedSignature = currentSignature(targetDate, targetHour)
 
-                val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
-                val t = String.format(
-                    Locale.US, "%02d:%02d",
-                    cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE)
-                )
-                saveStatus.value = "Saved $t UTC"
-            } catch (e: Exception) {
-                saveStatus.value = "Save error"
-            } finally {
-                saving.value = false
-            }
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+            val t = String.format(
+                Locale.US, "%02d:%02d",
+                cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE)
+            )
+            saveStatus.value = "Saved $t UTC"
+        } catch (e: Exception) {
+            saveStatus.value = "Save error"
+        } finally {
+            saving.value = false
         }
     }
 
