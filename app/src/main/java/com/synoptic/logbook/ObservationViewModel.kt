@@ -44,6 +44,116 @@ val GROUND_OPTIONS = listOf("Wet", "Soft", "Dry", "Cracked", "Flooded", "Snow co
 /** Standard Okta codes for the cloud-amount dropdowns (0–8 or obscured "/"). */
 val OKTA_OPTIONS = listOf("0", "1", "2", "3", "4", "5", "6", "7", "8", "/")
 
+val DEFAULT_QUICK_TAGS = listOf(
+    "⚡ Lightning",
+    "🌧️ Rain Started",
+    "💨 Squall / Gusts",
+    "🌫️ Fog Bank",
+    "☀️ Solar Halo",
+    "⚙️ Barometer Check"
+)
+
+enum class FKey(val label: String) {
+    DRY("Dry bulb"),
+    WET("Wet bulb"),
+    DEW("Dew pt"),
+    RH("RH %"),
+    VAPOUR("Vapour"),
+    WIND_SPEED("Wind kt"),
+    WIND_DIR("Wind dir"),
+    TOTAL_CLOUD("Cloud amt"),
+    VIS("Visibility"),
+    LOW_CT("Low cloud"),
+    MED_CT("Med cloud"),
+    HIGH_CT("High cloud"),
+    LOW_OKTA("Low okta"),
+    MED_OKTA("Med okta"),
+    HIGH_OKTA("High okta"),
+    SLP("SLP"),
+    MSLP("MSLP"),
+    PAST_SLP("Past SLP"),
+    MAX("Max"),
+    MAX_SET("Max set"),
+    MIN("Min"),
+    MIN_SET("Min set"),
+    RAIN("Rain (mm)"),
+    GROUND("Ground"),
+    EVAP("Evaporation"),
+    WATER("Water temp")
+}
+
+val FOCUS_CHAIN = listOf(
+    FKey.DRY, FKey.WET, FKey.DEW, FKey.RH, FKey.VAPOUR,
+    FKey.WIND_SPEED, FKey.WIND_DIR, FKey.TOTAL_CLOUD, FKey.VIS,
+    FKey.LOW_CT, FKey.MED_CT, FKey.HIGH_CT,
+    FKey.LOW_OKTA, FKey.MED_OKTA, FKey.HIGH_OKTA,
+    FKey.SLP, FKey.MSLP, FKey.PAST_SLP,
+    FKey.MAX, FKey.MAX_SET, FKey.MIN, FKey.MIN_SET,
+    FKey.RAIN, FKey.GROUND,
+    FKey.EVAP, FKey.WATER
+)
+
+const val CURSOR_TARGET_DONE = "__DONE__"
+
+/** Resolves the next field for cursor/IME navigation, honoring per-box overrides with visibility fallback. */
+fun resolveNextFocusTarget(
+    from: FKey,
+    visibleChain: List<FKey>,
+    overrides: Map<FKey, String>
+): FKey? {
+    val overrideVal = overrides[from]
+    if (overrideVal == CURSOR_TARGET_DONE) return null
+    if (overrideVal != null) {
+        val target = try { FKey.valueOf(overrideVal) } catch (_: IllegalArgumentException) { null }
+        if (target != null && target != from && target in visibleChain) {
+            return target
+        }
+    }
+    val idx = visibleChain.indexOf(from)
+    return if (idx >= 0) visibleChain.getOrNull(idx + 1) else null
+}
+
+enum class EditableOptionCategory(
+    val title: String,
+    val prefKey: String,
+    val defaults: List<String>
+) {
+    GROUND("Ground condition", "opts_ground", GROUND_OPTIONS),
+    WIND_DIR("Wind direction", "opts_wind_dir", WIND_DIRECTIONS),
+    OKTA("Cloud okta", "opts_okta", OKTA_OPTIONS),
+    NOTE_TAGS("Mini Notepad tags", "opts_note_tags", DEFAULT_QUICK_TAGS)
+}
+
+fun addOptionItem(list: List<String>, rawText: String): List<String> {
+    val trimmed = rawText.trim()
+    if (trimmed.isBlank()) return list
+    if (list.any { it.equals(trimmed, ignoreCase = true) }) return list
+    return list + trimmed
+}
+
+fun renameOptionItem(list: List<String>, index: Int, newText: String): List<String> {
+    if (index !in list.indices) return list
+    val trimmed = newText.trim()
+    if (trimmed.isBlank()) return list
+    if (list.indices.any { it != index && list[it].equals(trimmed, ignoreCase = true) }) return list
+    return list.toMutableList().apply { set(index, trimmed) }
+}
+
+fun moveOptionItem(list: List<String>, index: Int, delta: Int): List<String> {
+    val target = index + delta
+    if (index !in list.indices || target !in list.indices) return list
+    return list.toMutableList().apply {
+        val tmp = get(index)
+        set(index, get(target))
+        set(target, tmp)
+    }
+}
+
+fun removeOptionItem(list: List<String>, index: Int): List<String> {
+    if (index !in list.indices) return list
+    return list.toMutableList().apply { removeAt(index) }
+}
+
 /**
  * Rounds the current UTC time to the NEAREST 3-hourly synoptic hour,
  * e.g. 11:03 -> "1200", 08:50 -> "0900", 23:45 -> next day's "0000".
@@ -144,6 +254,16 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     val remarks = mutableStateOf("")
     val customFieldTemplates = mutableStateOf<List<CustomFieldTemplate>>(emptyList())
     val customFieldValues = mutableStateMapOf<String, String>()
+
+    // ---------- Cursor Flow (Per-Box Next Target) & Editable Picker Options ----------
+    val showCursorFlowDialog = mutableStateOf(false)
+    val showOptionsEditorDialog = mutableStateOf(false)
+    val editingOptionCategory = mutableStateOf(EditableOptionCategory.GROUND)
+    val cursorNextOverrides = mutableStateOf<Map<FKey, String>>(emptyMap())
+    val groundOptions = mutableStateOf(GROUND_OPTIONS)
+    val windDirectionOptions = mutableStateOf(WIND_DIRECTIONS)
+    val oktaOptions = mutableStateOf(OKTA_OPTIONS)
+    val quickTagOptions = mutableStateOf(DEFAULT_QUICK_TAGS)
 
     val hasAttachedNotes: Boolean
         get() = remarks.value.isNotBlank() || customFieldValues.values.any { it.isNotBlank() }
@@ -328,6 +448,108 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     fun removeCustomFieldTemplate(id: String) {
         saveCustomFieldTemplates(customFieldTemplates.value.filter { it.id != id })
         customFieldValues.remove(id)
+    }
+
+    // ---------- Cursor Flow & Editable Options Persistence ----------
+    private fun loadCursorNextOverrides(): Map<FKey, String> {
+        val raw = prefs.getString("cursor_next_overrides", null) ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val result = mutableMapOf<FKey, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val fromName = keys.next()
+                val targetVal = obj.optString(fromName, "")
+                val fromKey = try { FKey.valueOf(fromName) } catch (_: IllegalArgumentException) { null }
+                if (fromKey != null && targetVal.isNotBlank()) {
+                    result[fromKey] = targetVal
+                }
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun saveCursorNextOverrides(map: Map<FKey, String>) {
+        cursorNextOverrides.value = map
+        if (map.isEmpty()) {
+            prefs.edit().remove("cursor_next_overrides").apply()
+            return
+        }
+        val obj = JSONObject()
+        map.forEach { (from, target) -> obj.put(from.name, target) }
+        prefs.edit().putString("cursor_next_overrides", obj.toString()).apply()
+    }
+
+    fun setCursorNextTarget(from: FKey, target: String?) {
+        val next = cursorNextOverrides.value.toMutableMap()
+        if (target.isNullOrBlank()) next.remove(from) else next[from] = target
+        saveCursorNextOverrides(next)
+    }
+
+    fun resetAllCursorFlow() {
+        saveCursorNextOverrides(emptyMap())
+    }
+
+    fun optionsStateFor(category: EditableOptionCategory): MutableState<List<String>> = when (category) {
+        EditableOptionCategory.GROUND -> groundOptions
+        EditableOptionCategory.WIND_DIR -> windDirectionOptions
+        EditableOptionCategory.OKTA -> oktaOptions
+        EditableOptionCategory.NOTE_TAGS -> quickTagOptions
+    }
+
+    private fun loadEditableOptions(category: EditableOptionCategory): List<String> {
+        val raw = prefs.getString(category.prefKey, null) ?: return category.defaults
+        return try {
+            val arr = JSONArray(raw)
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i, "").trim()
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+            if (list.isEmpty() && category != EditableOptionCategory.NOTE_TAGS) category.defaults else list
+        } catch (_: Exception) {
+            category.defaults
+        }
+    }
+
+    private fun saveEditableOptions(category: EditableOptionCategory, items: List<String>) {
+        optionsStateFor(category).value = items
+        val arr = JSONArray()
+        items.forEach { arr.put(it) }
+        prefs.edit().putString(category.prefKey, arr.toString()).apply()
+    }
+
+    fun addEditableOption(category: EditableOptionCategory, rawText: String) {
+        val current = optionsStateFor(category).value
+        val updated = addOptionItem(current, rawText)
+        if (updated !== current) saveEditableOptions(category, updated)
+    }
+
+    fun renameEditableOption(category: EditableOptionCategory, index: Int, newText: String) {
+        val current = optionsStateFor(category).value
+        val updated = renameOptionItem(current, index, newText)
+        if (updated !== current) saveEditableOptions(category, updated)
+    }
+
+    fun moveEditableOption(category: EditableOptionCategory, index: Int, delta: Int) {
+        val current = optionsStateFor(category).value
+        val updated = moveOptionItem(current, index, delta)
+        if (updated !== current) saveEditableOptions(category, updated)
+    }
+
+    fun removeEditableOption(category: EditableOptionCategory, index: Int) {
+        val current = optionsStateFor(category).value
+        if (category != EditableOptionCategory.NOTE_TAGS && current.size <= 1) return
+        val updated = removeOptionItem(current, index)
+        if (updated !== current) saveEditableOptions(category, updated)
+    }
+
+    fun resetEditableOptions(category: EditableOptionCategory) {
+        optionsStateFor(category).value = category.defaults
+        prefs.edit().remove(category.prefKey).apply()
     }
 
     fun serializeCustomFieldsJson(): String {
@@ -605,8 +827,13 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
-        // Load custom field templates for the station
+        // Load custom field templates, cursor flow rules, and custom picker options
         customFieldTemplates.value = loadCustomFieldTemplates()
+        cursorNextOverrides.value = loadCursorNextOverrides()
+        groundOptions.value = loadEditableOptions(EditableOptionCategory.GROUND)
+        windDirectionOptions.value = loadEditableOptions(EditableOptionCategory.WIND_DIR)
+        oktaOptions.value = loadEditableOptions(EditableOptionCategory.OKTA)
+        quickTagOptions.value = loadEditableOptions(EditableOptionCategory.NOTE_TAGS)
 
         // Aggressive update check on app launch
         checkForUpdates(isManual = false)

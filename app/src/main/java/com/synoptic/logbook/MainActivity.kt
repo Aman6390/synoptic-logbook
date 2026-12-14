@@ -25,6 +25,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -53,11 +54,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
@@ -267,28 +273,7 @@ private val AppleLightColorScheme = lightColorScheme(
 )
 
 // ---------------------------------------------------------------------------
-// Focus chain: every input cell is linked top-to-bottom. The requested serial
-// sub-paths are enforced inside this single order:
-//   P1: DRY -> WET
-//   P4: DEW -> RH -> VAPOUR
-//   P2: WIND_SPEED -> WIND_DIR -> TOTAL_CLOUD -> VIS -> LOW_CT -> MED_CT ->
-//       HIGH_CT -> LOW_OKTA -> MED_OKTA -> HIGH_OKTA
-//   P3: SLP -> MSLP          (Past SLP follows MSLP, then the next section)
-// Section 3 & 5 fields are skipped when they are hidden (non-main hours).
-// ---------------------------------------------------------------------------
-enum class FKey { DRY, WET, DEW, RH, VAPOUR, WIND_SPEED, WIND_DIR, TOTAL_CLOUD, VIS, LOW_CT, MED_CT, HIGH_CT, LOW_OKTA, MED_OKTA, HIGH_OKTA, SLP, MSLP, PAST_SLP, MAX, MAX_SET, MIN, MIN_SET, RAIN, GROUND, EVAP, WATER }
-
-private val FOCUS_CHAIN = listOf(
-    FKey.DRY, FKey.WET, FKey.DEW, FKey.RH, FKey.VAPOUR,
-    FKey.WIND_SPEED, FKey.WIND_DIR, FKey.TOTAL_CLOUD, FKey.VIS,
-    FKey.LOW_CT, FKey.MED_CT, FKey.HIGH_CT,
-    FKey.LOW_OKTA, FKey.MED_OKTA, FKey.HIGH_OKTA,
-    FKey.SLP, FKey.MSLP, FKey.PAST_SLP,
-    FKey.MAX, FKey.MAX_SET, FKey.MIN, FKey.MIN_SET,
-    FKey.RAIN, FKey.GROUND,
-    FKey.EVAP, FKey.WATER
-)
-
+// Focus chain (FKey & FOCUS_CHAIN live in ObservationViewModel.kt)
 val LocalIsScreenLocked = compositionLocalOf { false }
 
 class MainActivity : ComponentActivity() {
@@ -408,6 +393,26 @@ class MainActivity : ComponentActivity() {
                                     onClick = {
                                         scope.launch { drawerState.close() }
                                         vm.showLimitsDialog.value = true
+                                    }
+                                )
+
+                                NavigationDrawerItem(
+                                    label = { Text("Cursor flow (next box)") },
+                                    icon = { Icon(Icons.Filled.ArrowForward, contentDescription = "Cursor flow") },
+                                    selected = false,
+                                    onClick = {
+                                        scope.launch { drawerState.close() }
+                                        vm.showCursorFlowDialog.value = true
+                                    }
+                                )
+
+                                NavigationDrawerItem(
+                                    label = { Text("Edit picker options") },
+                                    icon = { Icon(Icons.Filled.Edit, contentDescription = "Edit picker options") },
+                                    selected = false,
+                                    onClick = {
+                                        scope.launch { drawerState.close() }
+                                        vm.showOptionsEditorDialog.value = true
                                     }
                                 )
 
@@ -551,6 +556,31 @@ class MainActivity : ComponentActivity() {
                             onDismiss = { vm.showAddCustomFieldDialog.value = false }
                         )
                     }
+
+                    // Per-Box Cursor Flow Dialog (Option B)
+                    if (vm.showCursorFlowDialog.value) {
+                        CursorFlowDialog(
+                            overrides = vm.cursorNextOverrides.value,
+                            onSetTarget = { from, target -> vm.setCursorNextTarget(from, target) },
+                            onResetAll = { vm.resetAllCursorFlow() },
+                            onDismiss = { vm.showCursorFlowDialog.value = false }
+                        )
+                    }
+
+                    // Editable Picker & Note Tag Options Dialog
+                    if (vm.showOptionsEditorDialog.value) {
+                        OptionsEditorDialog(
+                            selectedCategory = vm.editingOptionCategory.value,
+                            onSelectCategory = { vm.editingOptionCategory.value = it },
+                            items = vm.optionsStateFor(vm.editingOptionCategory.value).value,
+                            onAdd = { text -> vm.addEditableOption(vm.editingOptionCategory.value, text) },
+                            onRename = { idx, text -> vm.renameEditableOption(vm.editingOptionCategory.value, idx, text) },
+                            onMove = { idx, delta -> vm.moveEditableOption(vm.editingOptionCategory.value, idx, delta) },
+                            onRemove = { idx -> vm.removeEditableOption(vm.editingOptionCategory.value, idx) },
+                            onReset = { vm.resetEditableOptions(vm.editingOptionCategory.value) },
+                            onDismiss = { vm.showOptionsEditorDialog.value = false }
+                        )
+                    }
                 }
             }
         }
@@ -622,14 +652,14 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
     val visibleChain = remember(isMainSynoptic) {
         FOCUS_CHAIN.filter { isMainSynoptic || it !in mainOnlyKeys }
     }
-    val lastKey = visibleChain.last()
 
-    /** Move focus to the next visible cell; open picker dialogs automatically. */
+    val cursorOverrides = vm.cursorNextOverrides.value
+
+    /** Move focus to the next chosen box (Option B override or default visible sequence); open pickers automatically. */
     fun advance(from: FKey) {
-        val idx = visibleChain.indexOf(from)
-        val nextKey = visibleChain.getOrNull(idx + 1)
+        val nextKey = resolveNextFocusTarget(from, visibleChain, cursorOverrides)
         if (nextKey == null) {
-            focusManager.clearFocus() // End of chain: close the keyboard
+            focusManager.clearFocus() // End of chain or explicit Done: close the keyboard
         } else {
             requesters[nextKey]?.requestFocus()
             when (nextKey) {
@@ -646,7 +676,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
 
     /** Focus link for a cell: requester + onNext (null onNext => ImeAction.Done). */
     fun link(key: FKey): Pair<FocusRequester?, (() -> Unit)?> =
-        if (key == lastKey) requesters[key] to null
+        if (resolveNextFocusTarget(key, visibleChain, cursorOverrides) == null) requesters[key] to null
         else requesters[key] to { advance(key) }
 
     var shortTapUnlockHintTrigger by remember { mutableStateOf(0) }
@@ -1072,12 +1102,16 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
     if (showWindPicker.value) {
         SelectionDialog(
             title = "Wind direction",
-            options = WIND_DIRECTIONS,
+            options = vm.windDirectionOptions.value,
             selected = windDirection.value,
             onSelect = {
                 windDirection.value = it
                 showWindPicker.value = false
                 advance(FKey.WIND_DIR) // continue the focus chain after picking
+            },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.WIND_DIR
+                vm.showOptionsEditorDialog.value = true
             },
             onDismiss = { showWindPicker.value = false }
         )
@@ -1085,12 +1119,16 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
     if (showGroundPicker.value) {
         SelectionDialog(
             title = "Ground condition",
-            options = GROUND_OPTIONS,
+            options = vm.groundOptions.value,
             selected = ground.value,
             onSelect = {
                 ground.value = it
                 showGroundPicker.value = false
                 advance(FKey.GROUND) // continue the focus chain after picking
+            },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.GROUND
+                vm.showOptionsEditorDialog.value = true
             },
             onDismiss = { showGroundPicker.value = false }
         )
@@ -1098,12 +1136,16 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
     if (showTotalOktaPicker.value) {
         SelectionDialog(
             title = "Total cloud amount (oktas)",
-            options = OKTA_OPTIONS,
+            options = vm.oktaOptions.value,
             selected = totalCloud.value,
             onSelect = {
                 totalCloud.value = it
                 showTotalOktaPicker.value = false
                 advance(FKey.TOTAL_CLOUD)
+            },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
+                vm.showOptionsEditorDialog.value = true
             },
             onDismiss = { showTotalOktaPicker.value = false }
         )
@@ -1111,12 +1153,16 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
     if (showLowOktaPicker.value) {
         SelectionDialog(
             title = "Low cloud amount (oktas)",
-            options = OKTA_OPTIONS,
+            options = vm.oktaOptions.value,
             selected = lowCloudAmount.value,
             onSelect = {
                 lowCloudAmount.value = it
                 showLowOktaPicker.value = false
                 advance(FKey.LOW_OKTA) // continue the focus chain after picking
+            },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
+                vm.showOptionsEditorDialog.value = true
             },
             onDismiss = { showLowOktaPicker.value = false }
         )
@@ -1124,12 +1170,16 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
     if (showMedOktaPicker.value) {
         SelectionDialog(
             title = "Medium cloud amount (oktas)",
-            options = OKTA_OPTIONS,
+            options = vm.oktaOptions.value,
             selected = mediumCloudAmount.value,
             onSelect = {
                 mediumCloudAmount.value = it
                 showMedOktaPicker.value = false
                 advance(FKey.MED_OKTA)
+            },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
+                vm.showOptionsEditorDialog.value = true
             },
             onDismiss = { showMedOktaPicker.value = false }
         )
@@ -1137,12 +1187,16 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
     if (showHighOktaPicker.value) {
         SelectionDialog(
             title = "High cloud amount (oktas)",
-            options = OKTA_OPTIONS,
+            options = vm.oktaOptions.value,
             selected = highCloudAmount.value,
             onSelect = {
                 highCloudAmount.value = it
                 showHighOktaPicker.value = false
                 advance(FKey.HIGH_OKTA)
+            },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
+                vm.showOptionsEditorDialog.value = true
             },
             onDismiss = { showHighOktaPicker.value = false }
         )
@@ -1563,12 +1617,49 @@ private fun SelectionDialog(
     options: List<String>,
     selected: String,
     onSelect: (String) -> Unit,
+    onEditOptions: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(20.dp),
-        title = { Text(title) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(title, modifier = Modifier.weight(1f))
+                if (onEditOptions != null) {
+                    Surface(
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .clickable { onEditOptions() },
+                        color = GlassHudCyan.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = "Edit options",
+                                tint = GlassHudCyan,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                "Edit",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = GlassHudCyan
+                            )
+                        }
+                    }
+                }
+            }
+        },
         text = {
             Column(
                 Modifier
@@ -2279,69 +2370,77 @@ private fun SideNotepadPanel(
                 )
 
                 // ---------------- SECTION B: STATION REMARKS & PHENOMENA ----------------
-                Text(
-                    "STATION REMARKS & PHENOMENA",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-
-                // Quick Meteorological tags
-                val quickTags = listOf(
-                    "⚡ Lightning",
-                    "🌧️ Rain Started",
-                    "💨 Squall / Gusts",
-                    "🌫️ Fog Bank",
-                    "☀️ Solar Halo",
-                    "⚙️ Barometer Check"
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    quickTags.take(3).forEach { tag ->
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { vm.appendRemark(tag) },
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                            shape = RoundedCornerShape(999.dp)
+                    Text(
+                        "STATION REMARKS & PHENOMENA",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        modifier = Modifier.clickable {
+                            vm.editingOptionCategory.value = EditableOptionCategory.NOTE_TAGS
+                            vm.showOptionsEditorDialog.value = true
+                        },
+                        color = GlassHudCyan.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.4f)),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = "Edit tags",
+                                tint = GlassHudCyan,
+                                modifier = Modifier.size(11.dp)
+                            )
                             Text(
-                                tag,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                color = MaterialTheme.colorScheme.onSurface
+                                "Edit Tags",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                color = GlassHudCyan
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    quickTags.drop(3).forEach { tag ->
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { vm.appendRemark(tag) },
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                tag,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                Spacer(Modifier.height(8.dp))
+
+                // Quick Meteorological tags (user-editable via OptionsEditorDialog)
+                val quickTags = vm.quickTagOptions.value
+                quickTags.chunked(3).forEachIndexed { rowIdx, rowTags ->
+                    if (rowIdx > 0) Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowTags.forEach { tag ->
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { vm.appendRemark(tag) },
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    tag,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        repeat(3 - rowTags.size) {
+                            Spacer(Modifier.weight(1f))
                         }
                     }
                 }
@@ -2678,6 +2777,441 @@ private fun AddCustomFieldDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun CursorFlowDialog(
+    overrides: Map<FKey, String>,
+    onSetTarget: (from: FKey, target: String?) -> Unit,
+    onResetAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var pickingFor by remember { mutableStateOf<FKey?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Cursor Flow (Next Box)", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Tap any box to pick where cursor goes next",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (overrides.isNotEmpty()) {
+                    TextButton(onClick = onResetAll) {
+                        Text("Reset", color = GlassHudAmber, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                FOCUS_CHAIN.forEachIndexed { idx, key ->
+                    val defaultNext = FOCUS_CHAIN.getOrNull(idx + 1)
+                    val overrideVal = overrides[key]
+                    val targetLabel = when (overrideVal) {
+                        null -> "Default (${defaultNext?.label ?: "Done"})"
+                        CURSOR_TARGET_DONE -> "Done (Close KB)"
+                        else -> try {
+                            FKey.valueOf(overrideVal).label
+                        } catch (_: IllegalArgumentException) {
+                            "Default"
+                        }
+                    }
+                    val isCustom = overrideVal != null
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { pickingFor = key },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isCustom) GlassHudCyan.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isCustom) GlassHudCyan.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    key.label,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    "After ${key.label} → $targetLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        overrideVal == CURSOR_TARGET_DONE -> GlassHudAmber
+                                        isCustom -> GlassHudCyan
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            Icon(
+                                Icons.Filled.KeyboardArrowRight,
+                                contentDescription = "Choose target",
+                                tint = if (isCustom) GlassHudCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Done", fontWeight = FontWeight.Bold, color = GlassHudCyan)
+            }
+        }
+    )
+
+    pickingFor?.let { sourceKey ->
+        val defaultIdx = FOCUS_CHAIN.indexOf(sourceKey)
+        val defaultNext = FOCUS_CHAIN.getOrNull(defaultIdx + 1)
+        val currentOverride = overrides[sourceKey]
+
+        AlertDialog(
+            onDismissRequest = { pickingFor = null },
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Text(
+                    "After \"${sourceKey.label}\" move to:",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val isDefaultSelected = currentOverride == null
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSetTarget(sourceKey, null)
+                                pickingFor = null
+                            },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isDefaultSelected) GlassHudCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isDefaultSelected) GlassHudCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        )
+                    ) {
+                        Text(
+                            (if (isDefaultSelected) "● " else "") + "Use Default (${defaultNext?.label ?: "Done"})",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isDefaultSelected) GlassHudCyan else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+
+                    val isDoneSelected = currentOverride == CURSOR_TARGET_DONE
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSetTarget(sourceKey, CURSOR_TARGET_DONE)
+                                pickingFor = null
+                            },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isDoneSelected) GlassHudAmber.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isDoneSelected) GlassHudAmber else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        )
+                    ) {
+                        Text(
+                            (if (isDoneSelected) "● " else "") + "Done (Close Keyboard)",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isDoneSelected) GlassHudAmber else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+
+                    Divider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    FOCUS_CHAIN.filter { it != sourceKey }.forEach { candidate ->
+                        val isSelected = currentOverride == candidate.name
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSetTarget(sourceKey, candidate.name)
+                                    pickingFor = null
+                                },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) GlassHudCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) GlassHudCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                            )
+                        ) {
+                            Text(
+                                (if (isSelected) "● " else "") + candidate.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) GlassHudCyan else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pickingFor = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun OptionsEditorDialog(
+    selectedCategory: EditableOptionCategory,
+    onSelectCategory: (EditableOptionCategory) -> Unit,
+    items: List<String>,
+    onAdd: (String) -> Unit,
+    onRename: (index: Int, newText: String) -> Unit,
+    onMove: (index: Int, delta: Int) -> Unit,
+    onRemove: (index: Int) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newOptionText by remember(selectedCategory) { mutableStateOf("") }
+    var editingIndex by remember(selectedCategory) { mutableStateOf<Int?>(null) }
+    var editingText by remember(selectedCategory) { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Edit Picker Options", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Add, rename, reorder or remove options",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(onClick = {
+                    editingIndex = null
+                    onReset()
+                }) {
+                    Text("Reset", color = GlassHudAmber, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Category switcher chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    EditableOptionCategory.values().forEach { cat ->
+                        val isSel = cat == selectedCategory
+                        Surface(
+                            modifier = Modifier.clickable { onSelectCategory(cat) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isSel) GlassHudCyan.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSel) GlassHudCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                            )
+                        ) {
+                            Text(
+                                cat.title,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isSel) GlassHudCyan else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Add new option row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newOptionText,
+                        onValueChange = { newOptionText = it },
+                        placeholder = { Text("Add option...", style = MaterialTheme.typography.bodySmall) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        modifier = Modifier.clickable(enabled = newOptionText.isNotBlank()) {
+                            onAdd(newOptionText)
+                            newOptionText = ""
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (newOptionText.isNotBlank()) GlassHudCyan else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                    ) {
+                        Text(
+                            "+ Add",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = if (newOptionText.isNotBlank()) Color(0xFF001018) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
+                        )
+                    }
+                }
+
+                // Reorder / rename / delete list
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items.forEachIndexed { idx, opt ->
+                        val isEditingThis = editingIndex == idx
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isEditingThis) GlassHudCyan.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isEditingThis) GlassHudCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            )
+                        ) {
+                            if (isEditingThis) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = editingText,
+                                        onValueChange = { editingText = it },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            if (editingText.isNotBlank()) {
+                                                onRename(idx, editingText)
+                                                editingIndex = null
+                                            }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Check, contentDescription = "Save rename", tint = GlassHudGreen)
+                                    }
+                                    IconButton(
+                                        onClick = { editingIndex = null },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Cancel rename")
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        opt,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { onMove(idx, -1) },
+                                        enabled = idx > 0,
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.KeyboardArrowUp,
+                                            contentDescription = "Move up",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onMove(idx, +1) },
+                                        enabled = idx < items.lastIndex,
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.KeyboardArrowDown,
+                                            contentDescription = "Move down",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            editingIndex = idx
+                                            editingText = opt
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Edit,
+                                            contentDescription = "Rename",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onRemove(idx) },
+                                        enabled = selectedCategory == EditableOptionCategory.NOTE_TAGS || items.size > 1,
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Close,
+                                            contentDescription = "Delete",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Done", fontWeight = FontWeight.Bold, color = GlassHudCyan)
             }
         }
     )
