@@ -76,10 +76,15 @@ class SynopticHourSessionTest {
         val store = linkedMapOf<Long, WeatherObservationEntity>()
         var nextId = 1L
         val fakeDao = object : ObservationDao {
-            override suspend fun insert(observation: WeatherObservationEntity): Long {
-                val id = if (observation.id == 0L) nextId++ else observation.id
-                store[id] = observation.copy(id = id)
-                return id
+            override suspend fun upsert(observation: WeatherObservationEntity): Long {
+                return if (observation.id == 0L) {
+                    val id = nextId++
+                    store[id] = observation.copy(id = id)
+                    id
+                } else {
+                    store[observation.id] = observation
+                    -1L
+                }
             }
 
             override suspend fun findByDateAndHour(dateUtc: String, hour: String): WeatherObservationEntity? =
@@ -94,13 +99,17 @@ class SynopticHourSessionTest {
         }
 
         // Save 0300 UTC observation for 14122026
-        val id0300 = fakeDao.insert(
-            WeatherObservationEntity(
-                id = resolvePersistTargetId(fakeDao.findByDateAndHour("14122026", "0300")),
-                dateUtc = "14122026",
-                synopticHourUtc = "0300",
-                dryBulbC = "24.0"
-            )
+        val targetId0300 = resolvePersistTargetId(fakeDao.findByDateAndHour("14122026", "0300"))
+        val id0300 = resolveSavedObservationId(
+            fakeDao.upsert(
+                WeatherObservationEntity(
+                    id = targetId0300,
+                    dateUtc = "14122026",
+                    synopticHourUtc = "0300",
+                    dryBulbC = "24.0"
+                )
+            ),
+            targetId0300
         )
 
         // Switching to 0600 UTC on the same dateUtc must resolve targetId = 0L (new row, not id0300)
@@ -109,13 +118,16 @@ class SynopticHourSessionTest {
         val targetId0600 = resolvePersistTargetId(existing0600)
         assertEquals(0L, targetId0600)
 
-        val id0600 = fakeDao.insert(
-            WeatherObservationEntity(
-                id = targetId0600,
-                dateUtc = "14122026",
-                synopticHourUtc = "0600",
-                dryBulbC = "28.0"
-            )
+        val id0600 = resolveSavedObservationId(
+            fakeDao.upsert(
+                WeatherObservationEntity(
+                    id = targetId0600,
+                    dateUtc = "14122026",
+                    synopticHourUtc = "0600",
+                    dryBulbC = "28.0"
+                )
+            ),
+            targetId0600
         )
 
         assertNotEquals(id0300, id0600)

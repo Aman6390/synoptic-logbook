@@ -80,8 +80,11 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.Divider
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -97,6 +100,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -109,6 +113,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
@@ -127,6 +132,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -141,9 +147,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
-import java.util.Calendar
-import java.util.Locale
-import java.util.TimeZone
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1604,6 +1607,15 @@ private fun TextFieldCell(
     )
 }
 
+private val SIGNED_INTEGER_REGEX = Regex("^-?\\d*$")
+private val CUSTOM_DECIMAL_REGEX = Regex("^-?\\d*(\\.\\d*)?$")
+
+internal fun isValidUnsignedIntegerInput(raw: String): Boolean =
+    raw.all { it.isDigit() }
+
+internal fun isValidSignedIntegerInput(raw: String): Boolean =
+    SIGNED_INTEGER_REGEX.matches(raw)
+
 internal fun decimalInputRegex(maxDecimals: Int): Regex =
     if (maxDecimals <= 0) Regex("^-?\\d*$") else Regex("^-?\\d*(\\.\\d{0,$maxDecimals})?$")
 
@@ -1663,7 +1675,7 @@ private fun IntegerField(
     OutlinedTextField(
         value = state.value,
         onValueChange = { raw ->
-            state.value = raw.filter { it.isDigit() || it == '-' }
+            if (isValidUnsignedIntegerInput(raw)) state.value = raw
         },
         readOnly = isLocked,
         label = { Text(label, maxLines = 1) },
@@ -1673,7 +1685,7 @@ private fun IntegerField(
         shape = RoundedCornerShape(10.dp),
         colors = cellFieldColors(),
         keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Text,
+            keyboardType = KeyboardType.Number,
             autoCorrect = false,
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
         ),
@@ -2155,6 +2167,9 @@ private fun ScreenLockPillButton(
     onUnlock: () -> Unit,
     onShortTapWhileLocked: () -> Unit
 ) {
+    val currentOnLock by rememberUpdatedState(onLock)
+    val currentOnUnlock by rememberUpdatedState(onUnlock)
+    val currentOnShortTapWhileLocked by rememberUpdatedState(onShortTapWhileLocked)
     val haptic = LocalHapticFeedback.current
     val holdProgress = remember { Animatable(0f) }
     var isHoldingToUnlock by remember { mutableStateOf(false) }
@@ -2215,8 +2230,16 @@ private fun ScreenLockPillButton(
                     "Lock screen"
                 }
                 onClick(label = if (isLocked) "Unlock screen" else "Lock screen") {
-                    if (!isLocked) onLock() else onShortTapWhileLocked()
+                    if (!isLocked) currentOnLock() else currentOnShortTapWhileLocked()
                     true
+                }
+                onLongClick(label = "Unlock screen") {
+                    if (isLocked) {
+                        currentOnUnlock()
+                        true
+                    } else {
+                        false
+                    }
                 }
             }
             .pointerInput(isLocked) {
@@ -2229,7 +2252,7 @@ private fun ScreenLockPillButton(
                             isPressed = false
                             if (up != null) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onLock()
+                                currentOnLock()
                             }
                         } else {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2249,14 +2272,14 @@ private fun ScreenLockPillButton(
                                 isPressed = false
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 holdProgress.snapTo(0f)
-                                onUnlock()
+                                currentOnUnlock()
                             }
                             waitForUpOrCancellation()
                             isPressed = false
                             if (!unlocked) {
                                 holdJob.cancel()
                                 isHoldingToUnlock = false
-                                onShortTapWhileLocked()
+                                currentOnShortTapWhileLocked()
                                 launch {
                                     holdProgress.animateTo(
                                         targetValue = 0f,
@@ -2408,6 +2431,7 @@ private fun SynopticHourCapsule(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HourPickerDialog(
     autoHour: String,
@@ -2419,7 +2443,36 @@ private fun HourPickerDialog(
     onPickDate: (String?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = ddMMyyyyToUtcMillis(selectedDate)
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            onPickDate(todayUtc(millis))
+                        }
+                        showDatePicker = false
+                    }
+                ) {
+                    Text("OK", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("Cancel")
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(20.dp),
@@ -2458,21 +2511,7 @@ private fun HourPickerDialog(
                                 )
                             }
                             TextButton(
-                                onClick = {
-                                    val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
-                                    val d = selectedDate.take(2).toIntOrNull() ?: cal.get(Calendar.DAY_OF_MONTH)
-                                    val m = (selectedDate.drop(2).take(2).toIntOrNull() ?: (cal.get(Calendar.MONTH) + 1)) - 1
-                                    val y = selectedDate.takeLast(4).toIntOrNull() ?: cal.get(Calendar.YEAR)
-
-                                    android.app.DatePickerDialog(
-                                        context,
-                                        { _, year, month, dayOfMonth ->
-                                            val picked = String.format(Locale.US, "%02d%02d%04d", dayOfMonth, month + 1, year)
-                                            onPickDate(picked)
-                                        },
-                                        y, m, d
-                                    ).show()
-                                }
+                                onClick = { showDatePicker = true }
                             ) {
                                 Text("Change Date")
                             }
@@ -2661,14 +2700,14 @@ private fun ValidationLimitsDialog(
             TextButton(
                 onClick = {
                     val def = ValidationLimits.DEFAULT
-                    val newLimits = ValidationLimits(
+                    val newLimits = normalizeValidationLimits(
                         enabled = enabledState.value,
-                        dbMin = dbMinState.value.toDoubleOrNull() ?: def.dbMin,
-                        dbMax = dbMaxState.value.toDoubleOrNull() ?: def.dbMax,
-                        wbMin = wbMinState.value.toDoubleOrNull() ?: def.wbMin,
-                        wbMax = wbMaxState.value.toDoubleOrNull() ?: def.wbMax,
-                        slpMin = slpMinState.value.toDoubleOrNull() ?: def.slpMin,
-                        slpMax = slpMaxState.value.toDoubleOrNull() ?: def.slpMax,
+                        dbA = dbMinState.value.toDoubleOrNull() ?: def.dbMin,
+                        dbB = dbMaxState.value.toDoubleOrNull() ?: def.dbMax,
+                        wbA = wbMinState.value.toDoubleOrNull() ?: def.wbMin,
+                        wbB = wbMaxState.value.toDoubleOrNull() ?: def.wbMax,
+                        slpA = slpMinState.value.toDoubleOrNull() ?: def.slpMin,
+                        slpB = slpMaxState.value.toDoubleOrNull() ?: def.slpMax,
                         rainMax = rainMaxState.value.toDoubleOrNull() ?: def.rainMax
                     )
                     onSave(newLimits)
@@ -2720,6 +2759,7 @@ private fun SideNotepadPanel(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
             ) {
                 // Header
@@ -2847,8 +2887,8 @@ private fun SideNotepadPanel(
                             value = vm.customFieldValues[template.id] ?: "",
                             onValueChange = { newVal ->
                                 val filtered = when (template.type) {
-                                    CustomFieldType.DECIMAL -> if (newVal.isEmpty() || Regex("^-?\\d*(\\.\\d*)?$").matches(newVal)) newVal else vm.customFieldValues[template.id] ?: ""
-                                    CustomFieldType.INTEGER -> newVal.filter { it.isDigit() || it == '-' }
+                                    CustomFieldType.DECIMAL -> if (newVal.isEmpty() || CUSTOM_DECIMAL_REGEX.matches(newVal)) newVal else vm.customFieldValues[template.id] ?: ""
+                                    CustomFieldType.INTEGER -> if (isValidSignedIntegerInput(newVal)) newVal else vm.customFieldValues[template.id] ?: ""
                                     CustomFieldType.TEXT -> newVal
                                 }
                                 vm.customFieldValues[template.id] = filtered

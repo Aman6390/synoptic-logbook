@@ -77,6 +77,10 @@ android {
     }
 }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     // Jetpack Compose for the UI
     implementation(platform("androidx.compose:compose-bom:2023.10.01"))

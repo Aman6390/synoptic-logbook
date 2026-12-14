@@ -55,3 +55,38 @@ data class ValidationLimits(
         }
     }
 }
+
+internal fun isRainOutOfBounds(rain: Double, limits: ValidationLimits): Boolean =
+    limits.enabled && (rain < 0.0 || rain > limits.rainMax)
+
+internal fun isMaxLessThanDbForHour(
+    max: Double?,
+    db: Double?,
+    isMainSynoptic: Boolean
+): Boolean = isMainSynoptic && max != null && db != null && max < db
+
+internal fun isMaxLessOrEqualToMinForHour(
+    max: Double?,
+    min: Double?,
+    isMainSynoptic: Boolean
+): Boolean = isMainSynoptic && max != null && min != null && max <= min
+
+internal fun normalizeValidationLimits(
+    enabled: Boolean,
+    dbA: Double,
+    dbB: Double,
+    wbA: Double,
+    wbB: Double,
+    slpA: Double,
+    slpB: Double,
+    rainMax: Double
+): ValidationLimits = ValidationLimits(
+    enabled = enabled,
+    dbMin = minOf(dbA, dbB),
+    dbMax = maxOf(dbA, dbB),
+    wbMin = minOf(wbA, wbB),
+    wbMax = maxOf(wbA, wbB),
+    slpMin = minOf(slpA, slpB),
+    slpMax = maxOf(slpA, slpB),
+    rainMax = rainMax.coerceAtLeast(0.0)
+)

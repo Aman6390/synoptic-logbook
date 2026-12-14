@@ -1,0 +1,231 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 5,
+    "identityHash": "7776d2f88e5d0bf9d1a9ed75d8e644c3",
+    "entities": [
+      {
+        "tableName": "observations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `dateUtc` TEXT NOT NULL, `synopticHourUtc` TEXT NOT NULL, `dryBulbC` TEXT NOT NULL, `wetBulbC` TEXT NOT NULL, `dewPointC` TEXT NOT NULL, `relativeHumidityPct` TEXT NOT NULL, `vapourPressure` TEXT NOT NULL, `windSpeedKt` TEXT NOT NULL, `windDirectionCode` TEXT NOT NULL, `totalCloudAmount` TEXT NOT NULL, `visibilityCode` TEXT NOT NULL, `lowCloudType` TEXT NOT NULL, `mediumCloudType` TEXT NOT NULL, `highCloudType` TEXT NOT NULL, `lowCloudAmount` TEXT NOT NULL, `mediumCloudAmount` TEXT NOT NULL, `highCloudAmount` TEXT NOT NULL, `slp` TEXT NOT NULL, `pastSlp` TEXT NOT NULL, `pressureChange` TEXT NOT NULL, `mslp` TEXT NOT NULL, `maxTempC` TEXT NOT NULL, `maxTempAfterSetC` TEXT NOT NULL, `minTempC` TEXT NOT NULL, `minTempAfterSetC` TEXT NOT NULL, `rainMm` TEXT NOT NULL, `groundCondition` TEXT NOT NULL, `evaporationMm` TEXT NOT NULL, `waterTempC` TEXT NOT NULL, `remarks` TEXT NOT NULL, `customFieldsJson` TEXT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dateUtc",
+            "columnName": "dateUtc",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "synopticHourUtc",
+            "columnName": "synopticHourUtc",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dryBulbC",
+            "columnName": "dryBulbC",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wetBulbC",
+            "columnName": "wetBulbC",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dewPointC",
+            "columnName": "dewPointC",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "relativeHumidityPct",
+            "columnName": "relativeHumidityPct",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "vapourPressure",
+            "columnName": "vapourPressure",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "windSpeedKt",
+            "columnName": "windSpeedKt",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "windDirectionCode",
+            "columnName": "windDirectionCode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalCloudAmount",
+            "columnName": "totalCloudAmount",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "visibilityCode",
+            "columnName": "visibilityCode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lowCloudType",
+            "columnName": "lowCloudType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mediumCloudType",
+            "columnName": "mediumCloudType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "highCloudType",
+            "columnName": "highCloudType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lowCloudAmount",
+            "columnName": "lowCloudAmount",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mediumCloudAmount",
+            "columnName": "mediumCloudAmount",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "highCloudAmount",
+            "columnName": "highCloudAmount",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "slp",
+            "columnName": "slp",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pastSlp",
+            "columnName": "pastSlp",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pressureChange",
+            "columnName": "pressureChange",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mslp",
+            "columnName": "mslp",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "maxTempC",
+            "columnName": "maxTempC",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "maxTempAfterSetC",
+            "columnName": "maxTempAfterSetC",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "minTempC",
+            "columnName": "minTempC",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "minTempAfterSetC",
+            "columnName": "minTempAfterSetC",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rainMm",
+            "columnName": "rainMm",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groundCondition",
+            "columnName": "groundCondition",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "evaporationMm",
+            "columnName": "evaporationMm",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "waterTempC",
+            "columnName": "waterTempC",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remarks",
+            "columnName": "remarks",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "customFieldsJson",
+            "columnName": "customFieldsJson",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_observations_dateUtc_synopticHourUtc",
+            "unique": true,
+            "columnNames": [
+              "dateUtc",
+              "synopticHourUtc"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_observations_dateUtc_synopticHourUtc` ON `${TABLE_NAME}` (`dateUtc`, `synopticHourUtc`)"
+          }
+        ],
+        "foreignKeys": []
+      }
+    ],
+    "views": [],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7776d2f88e5d0bf9d1a9ed75d8e644c3')"
+    ]
+  }
+}

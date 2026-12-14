@@ -22,11 +22,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------------------
@@ -212,6 +214,33 @@ fun todayUtc(millis: Long): String {
     )
 }
 
+/** Parses ddMMyyyy into UTC midnight epoch millis for Material 3 DatePicker without local timezone shift. */
+internal fun ddMMyyyyToUtcMillis(
+    dateUtc: String,
+    fallbackNowMillis: Long = System.currentTimeMillis()
+): Long {
+    val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+    if (dateUtc.length == 8) {
+        val d = dateUtc.substring(0, 2).toIntOrNull()
+        val m = dateUtc.substring(2, 4).toIntOrNull()
+        val y = dateUtc.substring(4, 8).toIntOrNull()
+        if (d != null && m != null && y != null && m in 1..12 && d in 1..31) {
+            cal.clear()
+            cal.set(y, m - 1, d, 0, 0, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            return cal.timeInMillis
+        }
+    }
+    cal.timeInMillis = fallbackNowMillis
+    val y = cal.get(Calendar.YEAR)
+    val m = cal.get(Calendar.MONTH)
+    val d = cal.get(Calendar.DAY_OF_MONTH)
+    cal.clear()
+    cal.set(y, m, d, 0, 0, 0)
+    cal.set(Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
+}
+
 /** a - b formatted to exactly 1 decimal place with meteorological tendency sign (e.g. "+1.2", "-0.8", "0.0"). Empty while either input is missing. */
 fun formatDifference(a: String, b: String): String {
     val x = a.trim().toDoubleOrNull() ?: return ""
@@ -258,6 +287,27 @@ fun resolveThemeMode(savedKey: String?, legacyDarkTheme: Boolean): AppThemeMode 
 }
 
 internal fun resolvePersistTargetId(existing: WeatherObservationEntity?): Long = existing?.id ?: 0L
+
+/** Room @Upsert returns the new rowId on insert and -1L when updating an existing row in place. */
+internal fun resolveSavedObservationId(upsertedId: Long, targetId: Long): Long =
+    if (upsertedId > 0L) upsertedId else targetId
+
+internal fun resolveIndexById(records: List<WeatherObservationEntity>, id: Long?): Int? {
+    if (id == null) return null
+    return records.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+}
+
+internal fun resolveCurrentRecordIndex(
+    records: List<WeatherObservationEntity>,
+    viewIndex: Int?,
+    editingId: Long?
+): Int? = viewIndex ?: resolveIndexById(records, editingId)
+
+internal fun canStartupAutoLoad(
+    hasAnyData: Boolean,
+    viewIndex: Int?,
+    editingId: Long?
+): Boolean = !hasAnyData && viewIndex == null && editingId == null
 
 internal fun shouldSkipLoadedAutoCalc(
     firstInput: String,
@@ -739,21 +789,21 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
             return wb > db
         }
 
-    // 2. Max Temp >= Dry Bulb
+    // 2. Max Temp >= Dry Bulb (main synoptic hours 0300/1200 UTC only)
     val isMaxLessThanDb: Boolean
-        get() {
-            val max = maxTemp.value.trim().toDoubleOrNull() ?: return false
-            val db = dryBulb.value.trim().toDoubleOrNull() ?: return false
-            return max < db
-        }
+        get() = isMaxLessThanDbForHour(
+            max = maxTemp.value.trim().toDoubleOrNull(),
+            db = dryBulb.value.trim().toDoubleOrNull(),
+            isMainSynoptic = isMainSynoptic
+        )
 
-    // 3. Max Temp > Min Temp
+    // 3. Max Temp > Min Temp (main synoptic hours 0300/1200 UTC only)
     val isMaxLessOrEqualToMin: Boolean
-        get() {
-            val max = maxTemp.value.trim().toDoubleOrNull() ?: return false
-            val min = minTemp.value.trim().toDoubleOrNull() ?: return false
-            return max <= min
-        }
+        get() = isMaxLessOrEqualToMinForHour(
+            max = maxTemp.value.trim().toDoubleOrNull(),
+            min = minTemp.value.trim().toDoubleOrNull(),
+            isMainSynoptic = isMainSynoptic
+        )
 
     // Field error indicators (subtle red outline, no layout changes)
     val dryBulbError: Boolean
@@ -825,8 +875,7 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     val rainError: Boolean
         get() {
             val v = rain.value.trim().toDoubleOrNull() ?: return false
-            val lim = validationLimits.value
-            return lim.enabled && v > lim.rainMax
+            return isRainOutOfBounds(v, validationLimits.value)
         }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -1010,6 +1059,19 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
                 }
         }
 
+        // Keep viewIndex aligned with editingId if Room emits shifted indices while viewing a record
+        viewModelScope.launch {
+            records.collect { list ->
+                val eid = editingId.value
+                if (eid != null && viewIndex.value != null) {
+                    val idx = resolveIndexById(list, eid)
+                    if (idx != null && viewIndex.value != idx) {
+                        viewIndex.value = idx
+                    }
+                }
+            }
+        }
+
         // Initial slot load on startup: load existing observation if already recorded
         viewModelScope.launch {
             val initHour = synopticHourFor(nowMillis.value)
@@ -1017,8 +1079,19 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
             activeSlotHour.value = initHour
             activeSlotDate.value = initDate
             val existing = dao.findByDateAndHour(initDate, initHour)
-            if (existing != null) {
+            if (existing != null && canStartupAutoLoad(hasAnyData(), viewIndex.value, editingId.value)) {
                 loadRecord(existing, preserveAuto = true)
+                val immediateIdx = resolveIndexById(records.value, existing.id)
+                if (immediateIdx != null) {
+                    viewIndex.value = immediateIdx
+                } else {
+                    withTimeoutOrNull(5_000) {
+                        records.first { list -> list.any { it.id == existing.id } }
+                    }
+                    if (editingId.value == existing.id && viewIndex.value == null) {
+                        viewIndex.value = resolveIndexById(records.value, existing.id)
+                    }
+                }
             }
         }
 
@@ -1248,21 +1321,30 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun goOlder() {
-        val next = (viewIndex.value ?: -1) + 1
-        val rec = records.value.getOrNull(next) ?: return
+        val initialRecords = records.value
+        val curIdx = resolveCurrentRecordIndex(initialRecords, viewIndex.value, editingId.value)
+        val next = (curIdx ?: -1) + 1
+        val targetRec = initialRecords.getOrNull(next) ?: return
+        val targetId = targetRec.id
         viewModelScope.launch {
             val curDate = selectedDate
             val curHour = selectedHour
             if (hasAnyData() && currentSignature(curDate, curHour) != lastSavedSignature) {
                 persistCurrentSheet(curDate, curHour)
             }
-            viewIndex.value = next
-            loadRecord(rec, preserveAuto = false)
+            val latestRecords = records.value
+            val resolvedIdx = resolveIndexById(latestRecords, targetId) ?: next
+            val resolvedRec = latestRecords.getOrNull(resolvedIdx) ?: targetRec
+            loadRecord(resolvedRec, preserveAuto = false)
+            viewIndex.value = resolvedIdx
         }
     }
 
     fun goNewer() {
         val cur = viewIndex.value ?: return
+        val initialRecords = records.value
+        val targetRec = if (cur == 0) null else initialRecords.getOrNull(cur - 1) ?: return
+        val targetId = targetRec?.id
         viewModelScope.launch {
             val curDate = selectedDate
             val curHour = selectedHour
@@ -1282,9 +1364,11 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
                     newManualDate = null
                 )
             } else {
-                val rec = records.value.getOrNull(cur - 1) ?: return@launch
-                viewIndex.value = cur - 1
-                loadRecord(rec, preserveAuto = false)
+                val latestRecords = records.value
+                val resolvedIdx = resolveIndexById(latestRecords, targetId) ?: (cur - 1)
+                val resolvedRec = latestRecords.getOrNull(resolvedIdx) ?: targetRec!!
+                loadRecord(resolvedRec, preserveAuto = false)
+                viewIndex.value = resolvedIdx
             }
         }
     }
@@ -1313,7 +1397,7 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
             val evaporationV = if (isMain) evaporation.value else ""
             val waterTempV = if (isMain) waterTemp.value else ""
 
-            val savedId = dao.insert(
+            val upsertedId = dao.upsert(
                 WeatherObservationEntity(
                     id = targetId,
                     dateUtc = targetDate,
@@ -1349,6 +1433,7 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
                     customFieldsJson = serializeCustomFieldsJson()
                 )
             )
+            val savedId = resolveSavedObservationId(upsertedId, targetId)
             editingId.value = savedId
             editingDate.value = targetDate
             lastSavedSignature = currentSignature(targetDate, targetHour)

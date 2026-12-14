@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [WeatherObservationEntity::class], version = 5, exportSchema = false)
+@Database(entities = [WeatherObservationEntity::class], version = 5, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun observationDao(): ObservationDao
@@ -31,7 +31,6 @@ abstract class AppDatabase : RoomDatabase() {
                     "synoptic_logbook.db"
                 )
                     .addMigrations(MIGRATION_4_5)
-                    .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }
             }
