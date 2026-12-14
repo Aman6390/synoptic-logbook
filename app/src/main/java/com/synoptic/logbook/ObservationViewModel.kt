@@ -243,6 +243,19 @@ fun unlockRemainingSeconds(progress: Float, durationMs: Long = UNLOCK_HOLD_DURAT
 /** Simple state-based router between the two screens. */
 enum class AppScreen { FORM, HISTORY }
 
+enum class AppThemeMode(val key: String, val label: String) {
+    LIGHT("light", "Light"),
+    SOFT_DARK("soft_dark", "Soft Dark"),
+    GLASS_HUD("glass_hud", "Glass HUD")
+}
+
+fun resolveThemeMode(savedKey: String?, legacyDarkTheme: Boolean): AppThemeMode {
+    if (savedKey != null) {
+        return AppThemeMode.values().firstOrNull { it.key == savedKey } ?: AppThemeMode.LIGHT
+    }
+    return if (legacyDarkTheme) AppThemeMode.GLASS_HUD else AppThemeMode.LIGHT
+}
+
 enum class CustomFieldType {
     DECIMAL,
     INTEGER,
@@ -629,7 +642,15 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val currentScreen = mutableStateOf(AppScreen.FORM)
-    val isDarkTheme = mutableStateOf(prefs.getBoolean("dark_theme", false))
+    val showSettingsDialog = mutableStateOf(false)
+    val themeMode = mutableStateOf(
+        resolveThemeMode(
+            savedKey = prefs.getString("theme_mode", null),
+            legacyDarkTheme = prefs.getBoolean("dark_theme", false)
+        )
+    )
+    val isDarkTheme: Boolean
+        get() = themeMode.value != AppThemeMode.LIGHT
 
     // ---------- Validation & User Limits ----------
     val validationLimits = mutableStateOf(ValidationLimits.load(app))
@@ -741,9 +762,30 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
             return lim.enabled && v > lim.rainMax
         }
 
-    fun setDarkTheme(enabled: Boolean) {
-        isDarkTheme.value = enabled
-        prefs.edit().putBoolean("dark_theme", enabled).apply()
+    fun setThemeMode(mode: AppThemeMode) {
+        if (mode != AppThemeMode.GLASS_HUD) {
+            prefs.edit().putString("last_non_hud_theme", mode.key).apply()
+        }
+        themeMode.value = mode
+        prefs.edit()
+            .putString("theme_mode", mode.key)
+            .putBoolean("dark_theme", mode == AppThemeMode.GLASS_HUD)
+            .apply()
+    }
+
+    fun setGlassHudEnabled(enabled: Boolean) {
+        if (enabled) {
+            if (themeMode.value != AppThemeMode.GLASS_HUD) {
+                prefs.edit().putString("last_non_hud_theme", themeMode.value.key).apply()
+            }
+            setThemeMode(AppThemeMode.GLASS_HUD)
+        } else {
+            val fallbackKey = prefs.getString("last_non_hud_theme", AppThemeMode.SOFT_DARK.key)
+            val fallback = AppThemeMode.values().firstOrNull {
+                it.key == fallbackKey && it != AppThemeMode.GLASS_HUD
+            } ?: AppThemeMode.SOFT_DARK
+            setThemeMode(fallback)
+        }
     }
 
     fun openHistory() { currentScreen.value = AppScreen.HISTORY }

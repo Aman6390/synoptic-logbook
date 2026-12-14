@@ -167,6 +167,21 @@ val AppleSnowTextPrimary = Color(0xFF141923)
 val AppleSnowTextSecondary = Color(0xFF657084)
 val AppleSystemBlue = Color(0xFF007AFF)
 
+val SoftDarkBackground = Color(0xFF151820)
+val SoftDarkSurface = Color(0xFF1D222C)
+val SoftDarkSurfaceVariant = Color(0xFF252B37)
+val SoftDarkBorder = Color(0xFF2C3342)
+val SoftDarkInputBorder = Color(0xFF323A4A)
+val SoftDarkPrimary = Color(0xFF6CA8FF)
+val SoftDarkOnPrimary = Color(0xFF0C1524)
+val SoftDarkPrimaryContainer = Color(0xFF24344D)
+val SoftDarkOnPrimaryContainer = Color(0xFFBFD9FF)
+val SoftDarkTextPrimary = Color(0xFFE6EAF2)
+val SoftDarkTextSecondary = Color(0xFF909CB0)
+val SoftDarkGreen = Color(0xFF5CE0A0)
+val SoftDarkAmber = Color(0xFFF0B865)
+val SoftDarkError = Color(0xFFF07A8E)
+
 val IconLockOpen: ImageVector by lazy {
     ImageVector.Builder(
         name = "LockOpen",
@@ -275,6 +290,31 @@ private val AppleLightColorScheme = lightColorScheme(
     onError = Color.White
 )
 
+private val SoftDarkColorScheme = darkColorScheme(
+    primary = SoftDarkPrimary,
+    onPrimary = SoftDarkOnPrimary,
+    primaryContainer = SoftDarkPrimaryContainer,
+    onPrimaryContainer = SoftDarkOnPrimaryContainer,
+    background = SoftDarkBackground,
+    onBackground = SoftDarkTextPrimary,
+    surface = SoftDarkSurface,
+    onSurface = SoftDarkTextPrimary,
+    surfaceVariant = SoftDarkSurfaceVariant,
+    onSurfaceVariant = SoftDarkTextSecondary,
+    outline = SoftDarkBorder,
+    error = SoftDarkError,
+    onError = Color(0xFF1F0C11)
+)
+
+private fun isSoftDarkTheme(colors: androidx.compose.material3.ColorScheme): Boolean =
+    colors.background == SoftDarkBackground
+
+private fun themeGreen(colors: androidx.compose.material3.ColorScheme): Color =
+    if (isSoftDarkTheme(colors)) SoftDarkGreen else GlassHudGreen
+
+private fun themeAmber(colors: androidx.compose.material3.ColorScheme): Color =
+    if (isSoftDarkTheme(colors)) SoftDarkAmber else GlassHudAmber
+
 // ---------------------------------------------------------------------------
 // Focus chain (FKey & FOCUS_CHAIN live in ObservationViewModel.kt)
 val LocalIsScreenLocked = compositionLocalOf { false }
@@ -328,9 +368,13 @@ class MainActivity : ComponentActivity() {
                 vm.openForm()
             }
 
-            // Google Glass HUD & Apple Design Theme from the drawer toggle
+            // Light, Soft Dark & Google Glass HUD Theme from Settings
             MaterialTheme(
-                colorScheme = if (vm.isDarkTheme.value) GlassDarkColorScheme else AppleLightColorScheme
+                colorScheme = when (vm.themeMode.value) {
+                    AppThemeMode.LIGHT -> AppleLightColorScheme
+                    AppThemeMode.SOFT_DARK -> SoftDarkColorScheme
+                    AppThemeMode.GLASS_HUD -> GlassDarkColorScheme
+                }
             ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -371,88 +415,24 @@ class MainActivity : ComponentActivity() {
                                         vm.openHistory()
                                     }
                                 )
-                                // Light / Dark (Glass HUD) theme toggle
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        "Google Glass HUD",
-                                        modifier = Modifier.weight(1f),
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                    Switch(
-                                        checked = vm.isDarkTheme.value,
-                                        onCheckedChange = { vm.setDarkTheme(it) }
-                                    )
-                                }
 
-                                NavigationDrawerItem(
-                                    label = { Text("Validation limits") },
-                                    icon = { Icon(Icons.Filled.Settings, contentDescription = "Validation limits") },
-                                    selected = false,
-                                    onClick = {
-                                        scope.launch { drawerState.close() }
-                                        vm.showLimitsDialog.value = true
-                                    }
-                                )
-
-                                NavigationDrawerItem(
-                                    label = { Text("Cursor flow (next box)") },
-                                    icon = { Icon(Icons.Filled.ArrowForward, contentDescription = "Cursor flow") },
-                                    selected = false,
-                                    onClick = {
-                                        scope.launch { drawerState.close() }
-                                        vm.showCursorFlowDialog.value = true
-                                    }
-                                )
-
-                                NavigationDrawerItem(
-                                    label = { Text("Edit picker options") },
-                                    icon = { Icon(Icons.Filled.Edit, contentDescription = "Edit picker options") },
-                                    selected = false,
-                                    onClick = {
-                                        scope.launch { drawerState.close() }
-                                        vm.showOptionsEditorDialog.value = true
-                                    }
-                                )
-
-                                Divider(modifier = Modifier.padding(vertical = 8.dp))
-
-                                // Check for updates option in settings
+                                // Settings modal trigger (themes, Glass HUD, limits, cursor flow, picker options, updates)
                                 NavigationDrawerItem(
                                     label = {
                                         Column {
-                                            Text("Check for updates")
+                                            Text("Settings")
                                             Text(
-                                                "Current: v${vm.currentAppVersion}",
+                                                "${vm.themeMode.value.label} · v${vm.currentAppVersion}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
-                                            vm.updateStatusMessage.value?.let { msg ->
-                                                Text(
-                                                    msg,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
                                         }
                                     },
-                                    icon = {
-                                        if (vm.isCheckingUpdate.value) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(24.dp),
-                                                strokeWidth = 2.dp
-                                            )
-                                        } else {
-                                            Icon(Icons.Filled.Refresh, contentDescription = "Check for updates")
-                                        }
-                                    },
-                                    selected = false,
+                                    icon = { Icon(Icons.Filled.Settings, contentDescription = "Settings") },
+                                    selected = vm.showSettingsDialog.value,
                                     onClick = {
-                                        vm.checkForUpdates(isManual = true)
+                                        scope.launch { drawerState.close() }
+                                        vm.showSettingsDialog.value = true
                                     }
                                 )
                             }
@@ -466,6 +446,14 @@ class MainActivity : ComponentActivity() {
                                 scope.launch { drawerState.open() }
                             }
                         }
+                    }
+
+                    // Settings Dialog (Themes, Glass HUD, Validation Limits, Cursor Flow, Edit Picker, Updates)
+                    if (vm.showSettingsDialog.value) {
+                        SettingsDialog(
+                            vm = vm,
+                            onDismiss = { vm.showSettingsDialog.value = false }
+                        )
                     }
 
                     // Aggressive OTA Update Dialog
@@ -742,7 +730,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                                     Icon(
                                         IconEditNote,
                                         contentDescription = "Open Mini Notepad",
-                                        tint = if (vm.showSideNotepad.value) Color(0xFF00E5FF) else MaterialTheme.colorScheme.onSurface
+                                        tint = if (vm.showSideNotepad.value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                                 if (vm.hasAttachedNotes) {
@@ -751,7 +739,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                                             .align(Alignment.TopEnd)
                                             .padding(top = 4.dp, end = 4.dp)
                                             .size(6.dp)
-                                            .background(Color(0xFF00E5FF), shape = RoundedCornerShape(50))
+                                            .background(MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(50))
                                     )
                                 }
                             }
@@ -778,12 +766,21 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isGlassDark) Color.White.copy(alpha = 0.05f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        color = when {
+                            isGlassDark -> Color.White.copy(alpha = 0.05f)
+                            isSoftDark -> SoftDarkSurfaceVariant.copy(alpha = 0.7f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        },
                         border = BorderStroke(
                             1.dp,
-                            if (isGlassDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                            when {
+                                isGlassDark -> Color.White.copy(alpha = 0.12f)
+                                isSoftDark -> SoftDarkBorder
+                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                            }
                         )
                     ) {
                         Row(
@@ -844,10 +841,10 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                                 scaleX = bannerScale
                                 scaleY = bannerScale
                             },
-                        color = Color(0xFF00E5FF).copy(alpha = if (showShortTapUnlockHint) 0.22f else 0.12f),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (showShortTapUnlockHint) 0.22f else 0.12f),
                         border = BorderStroke(
                             1.dp,
-                            Color(0xFF00E5FF).copy(alpha = if (showShortTapUnlockHint) 0.9f else 0.45f)
+                            MaterialTheme.colorScheme.primary.copy(alpha = if (showShortTapUnlockHint) 0.9f else 0.45f)
                         ),
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -859,7 +856,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                             Icon(
                                 Icons.Filled.Lock,
                                 contentDescription = null,
-                                tint = Color(0xFF00E5FF),
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(Modifier.width(6.dp))
@@ -873,7 +870,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 0.5.sp
                                 ),
-                                color = Color(0xFF00E5FF)
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -885,8 +882,8 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { vm.showSideNotepad.value = true },
-                        color = Color(0xFF00E5FF).copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.25f)),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
@@ -896,7 +893,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                             Icon(
                                 IconEditNote,
                                 contentDescription = null,
-                                tint = Color(0xFF00E5FF),
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
@@ -908,14 +905,14 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                             Text(
                                 previewSnippet,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF00E5FF),
+                                color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
                                 "EDIT",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color(0xFF00E5FF)
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -968,8 +965,8 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                 DecimalField("SLP", slp, Modifier.weight(1f), link(FKey.SLP), isError = vm.slpError)
                 DecimalField("Past SLP", pastSlp, Modifier.weight(1f), link(FKey.PAST_SLP), isError = vm.pastSlpError)
                 val diffColor = when {
-                    pressureChange.startsWith("+") -> GlassHudGreen
-                    pressureChange.startsWith("-") -> GlassHudAmber
+                    pressureChange.startsWith("+") -> themeGreen(MaterialTheme.colorScheme)
+                    pressureChange.startsWith("-") -> themeAmber(MaterialTheme.colorScheme)
                     else -> MaterialTheme.colorScheme.onSurface
                 }
                 OutlinedTextField(
@@ -1269,6 +1266,7 @@ private fun HistoryScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
             ) {
                 items(records, key = { it.id }) { rec ->
                     val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
+                    val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1277,8 +1275,11 @@ private fun HistoryScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(
                             1.dp,
-                            if (isGlassDark) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            when {
+                                isGlassDark -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                isSoftDark -> SoftDarkBorder
+                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            }
                         )
                     ) {
                         Column(Modifier.padding(12.dp)) {
@@ -1359,14 +1360,18 @@ private fun SectionCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
+    val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
-            if (isGlassDark) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-            else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            when {
+                isGlassDark -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                isSoftDark -> SoftDarkBorder
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            }
         ),
         tonalElevation = 1.dp
     ) {
@@ -1388,6 +1393,21 @@ private fun SectionCard(
     }
 }
 
+@Composable
+private fun cellFieldColors(): androidx.compose.material3.TextFieldColors {
+    val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
+    return OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        unfocusedBorderColor = if (isSoftDark) SoftDarkInputBorder else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+        focusedContainerColor = if (isSoftDark) SoftDarkSurfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        unfocusedContainerColor = if (isSoftDark) SoftDarkSurfaceVariant.copy(alpha = 0.72f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f),
+        errorBorderColor = MaterialTheme.colorScheme.error,
+        errorContainerColor = MaterialTheme.colorScheme.error.copy(alpha = if (isSoftDark) 0.14f else 0.08f),
+        focusedLabelColor = MaterialTheme.colorScheme.primary,
+        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
 /** Free-text field (used for cloud types, e.g. Cu, Sc, St). */
 @Composable
 private fun TextFieldCell(
@@ -1406,14 +1426,7 @@ private fun TextFieldCell(
         singleLine = true,
         textStyle = CellTextStyle,
         shape = RoundedCornerShape(10.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f),
-            focusedLabelColor = MaterialTheme.colorScheme.primary,
-            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
-        ),
+        colors = cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
         ),
@@ -1449,16 +1462,7 @@ private fun DecimalField(
         textStyle = CellTextStyle,
         isError = isError,
         shape = RoundedCornerShape(10.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f),
-            errorBorderColor = MaterialTheme.colorScheme.error,
-            errorContainerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
-            focusedLabelColor = MaterialTheme.colorScheme.primary,
-            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
-        ),
+        colors = cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Decimal,
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
@@ -1495,16 +1499,7 @@ private fun IntegerField(
         textStyle = CellTextStyle,
         isError = isError,
         shape = RoundedCornerShape(10.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f),
-            errorBorderColor = MaterialTheme.colorScheme.error,
-            errorContainerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
-            focusedLabelColor = MaterialTheme.colorScheme.primary,
-            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
-        ),
+        colors = cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Text,
             autoCorrect = false,
@@ -1544,14 +1539,7 @@ private fun VisibilityField(
         singleLine = true,
         textStyle = CellTextStyle,
         shape = RoundedCornerShape(10.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f),
-            focusedLabelColor = MaterialTheme.colorScheme.primary,
-            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
-        ),
+        colors = cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Number,
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
@@ -1586,14 +1574,7 @@ private fun PickerField(
             singleLine = true,
             textStyle = CellTextStyle,
             shape = RoundedCornerShape(10.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f),
-                focusedLabelColor = MaterialTheme.colorScheme.primary,
-                unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
-            ),
+            colors = cellFieldColors(),
             keyboardOptions = KeyboardOptions(
                 imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
             ),
@@ -1638,12 +1619,13 @@ private fun SelectionDialog(
             ) {
                 Text(title, modifier = Modifier.weight(1f))
                 if (onEditOptions != null) {
+                    val accent = MaterialTheme.colorScheme.primary
                     Surface(
                         modifier = Modifier
                             .padding(start = 8.dp)
                             .clickable { onEditOptions() },
-                        color = GlassHudCyan.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.45f)),
+                        color = accent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Row(
@@ -1654,13 +1636,13 @@ private fun SelectionDialog(
                             Icon(
                                 Icons.Filled.Edit,
                                 contentDescription = "Edit options",
-                                tint = GlassHudCyan,
+                                tint = accent,
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
                                 "Edit",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = GlassHudCyan
+                                color = accent
                             )
                         }
                     }
@@ -1723,9 +1705,20 @@ private fun CloudOktaMatrixSheet(
         label = "oktaDockWidth"
     )
 
+    val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
+    val accent = MaterialTheme.colorScheme.primary
+    val amber = themeAmber(MaterialTheme.colorScheme)
     val sheetBg = if (isGlassDark) Color(0xFF0C131D) else MaterialTheme.colorScheme.surface
-    val tileBg = if (isGlassDark) Color(0xFF15202E) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-    val tileBorder = if (isGlassDark) Color(0xFF24354B) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+    val tileBg = when {
+        isGlassDark -> Color(0xFF15202E)
+        isSoftDark -> SoftDarkSurfaceVariant
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    }
+    val tileBorder = when {
+        isGlassDark -> Color(0xFF24354B)
+        isSoftDark -> SoftDarkInputBorder
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Dimmed backdrop scrim
@@ -1752,7 +1745,7 @@ private fun CloudOktaMatrixSheet(
                 ),
             shape = RoundedCornerShape(24.dp),
             color = sheetBg,
-            border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.45f)),
+            border = BorderStroke(1.dp, if (isSoftDark) SoftDarkBorder else accent.copy(alpha = 0.45f)),
             shadowElevation = 18.dp
         ) {
             Column(
@@ -1794,8 +1787,8 @@ private fun CloudOktaMatrixSheet(
                         modifier = Modifier
                             .padding(start = 8.dp)
                             .clickable { onEditOptions() },
-                        color = GlassHudCyan.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.45f)),
+                        color = accent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Row(
@@ -1806,13 +1799,13 @@ private fun CloudOktaMatrixSheet(
                             Icon(
                                 Icons.Filled.Edit,
                                 contentDescription = "Edit okta options",
-                                tint = GlassHudCyan,
+                                tint = accent,
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
                                 "Edit",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = GlassHudCyan
+                                color = accent
                             )
                         }
                     }
@@ -1849,16 +1842,16 @@ private fun CloudOktaMatrixSheet(
                                         onSelectDock(mode)
                                     },
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (isSel) GlassHudCyan.copy(alpha = 0.2f) else tileBg,
+                                    color = if (isSel) accent.copy(alpha = 0.2f) else tileBg,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (isSel) GlassHudCyan else tileBorder
+                                        if (isSel) accent else tileBorder
                                     )
                                 ) {
                                     Text(
                                         mode.label,
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isSel) GlassHudCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isSel) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                     )
                                 }
@@ -1908,10 +1901,10 @@ private fun CloudOktaMatrixSheet(
                                                 onSelect(opt)
                                             },
                                         shape = RoundedCornerShape(14.dp),
-                                        color = if (isSel) GlassHudCyan.copy(alpha = 0.2f) else tileBg,
+                                        color = if (isSel) accent.copy(alpha = 0.2f) else tileBg,
                                         border = BorderStroke(
                                             if (isSel) 1.5.dp else 1.dp,
-                                            if (isSel) GlassHudCyan else tileBorder
+                                            if (isSel) accent else tileBorder
                                         )
                                     ) {
                                         Column(
@@ -1925,14 +1918,14 @@ private fun CloudOktaMatrixSheet(
                                                     fontSize = if (opt.length <= 2) 20.sp else 13.sp,
                                                     fontWeight = FontWeight.ExtraBold
                                                 ),
-                                                color = if (isSel) GlassHudCyan else MaterialTheme.colorScheme.onSurface,
+                                                color = if (isSel) accent else MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1
                                             )
                                             if (sub.isNotEmpty()) {
                                                 Text(
                                                     text = if (isSel) "$sub ✓" else sub,
                                                     style = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
-                                                    color = if (isSel) GlassHudCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = if (isSel) accent else MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                         }
@@ -1960,10 +1953,10 @@ private fun CloudOktaMatrixSheet(
                                             onSelect("/")
                                         },
                                     shape = RoundedCornerShape(14.dp),
-                                    color = if (isSlashSel) GlassHudCyan.copy(alpha = 0.2f) else GlassHudAmber.copy(alpha = 0.1f),
+                                    color = if (isSlashSel) accent.copy(alpha = 0.2f) else amber.copy(alpha = 0.1f),
                                     border = BorderStroke(
                                         if (isSlashSel) 1.5.dp else 1.dp,
-                                        if (isSlashSel) GlassHudCyan else GlassHudAmber.copy(alpha = 0.45f)
+                                        if (isSlashSel) accent else amber.copy(alpha = 0.45f)
                                     )
                                 ) {
                                     Row(
@@ -1974,13 +1967,13 @@ private fun CloudOktaMatrixSheet(
                                         Text(
                                             "/",
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = if (isSlashSel) GlassHudCyan else GlassHudAmber
+                                            color = if (isSlashSel) accent else amber
                                         )
                                         Spacer(Modifier.width(7.dp))
                                         Text(
                                             if (isSlashSel) "Obscured ✓" else "Sky Obscured",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isSlashSel) GlassHudCyan else GlassHudAmber
+                                            color = if (isSlashSel) accent else amber
                                         )
                                     }
                                 }
@@ -2045,17 +2038,21 @@ private fun ScreenLockPillButton(
         else -> "LOCKED"
     }
 
+    val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
+    val accent = MaterialTheme.colorScheme.primary
     val bgColor = when {
-        isLocked -> GlassHudCyan.copy(alpha = 0.22f)
+        isLocked -> accent.copy(alpha = 0.22f)
         isGlassDark -> Color.White.copy(alpha = 0.08f)
+        isSoftDark -> SoftDarkSurfaceVariant
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
     }
     val borderColor = when {
-        isLocked -> GlassHudCyan
+        isLocked -> accent
         isGlassDark -> Color.White.copy(alpha = 0.18f)
+        isSoftDark -> SoftDarkInputBorder
         else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
     }
-    val contentTint = if (isLocked) GlassHudCyan else MaterialTheme.colorScheme.onSurface
+    val contentTint = if (isLocked) accent else MaterialTheme.colorScheme.onSurface
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -2141,7 +2138,7 @@ private fun ScreenLockPillButton(
                         modifier = Modifier
                             .fillMaxHeight()
                             .fillMaxWidth(holdProgress.value)
-                            .background(GlassHudCyan.copy(alpha = 0.55f))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
                     )
                 }
             }
@@ -2186,16 +2183,25 @@ private fun SynopticHourCapsule(
         label = "capsule_press_scale"
     )
     val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
+    val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
 
     Surface(
         shape = RoundedCornerShape(50),
         color = if (isAuto) {
-            if (isGlassDark) GlassHudCyan.copy(alpha = 0.12f) else MaterialTheme.colorScheme.primaryContainer
+            when {
+                isGlassDark -> GlassHudCyan.copy(alpha = 0.12f)
+                isSoftDark -> SoftDarkPrimary.copy(alpha = 0.18f)
+                else -> MaterialTheme.colorScheme.primaryContainer
+            }
         } else MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(
             1.dp,
             if (isAuto) {
-                if (isGlassDark) GlassHudCyan.copy(alpha = 0.45f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                when {
+                    isGlassDark -> GlassHudCyan.copy(alpha = 0.45f)
+                    isSoftDark -> SoftDarkPrimary.copy(alpha = 0.50f)
+                    else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                }
             } else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
         ),
         modifier = modifier
@@ -2222,14 +2228,22 @@ private fun SynopticHourCapsule(
                     letterSpacing = (-0.3).sp
                 ),
                 color = if (isAuto) {
-                    if (isGlassDark) GlassHudCyan else MaterialTheme.colorScheme.onPrimaryContainer
+                    when {
+                        isGlassDark -> GlassHudCyan
+                        isSoftDark -> SoftDarkTextPrimary
+                        else -> MaterialTheme.colorScheme.onPrimaryContainer
+                    }
                 } else MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.width(8.dp))
             Surface(
                 shape = RoundedCornerShape(50),
                 color = if (isAuto) {
-                    if (isGlassDark) GlassHudCyan else MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                    when {
+                        isGlassDark -> GlassHudCyan
+                        isSoftDark -> SoftDarkPrimary
+                        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                    }
                 } else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
             ) {
                 Text(
@@ -2240,7 +2254,11 @@ private fun SynopticHourCapsule(
                         letterSpacing = 0.5.sp
                     ),
                     color = if (isAuto) {
-                        if (isGlassDark) Color.Black else MaterialTheme.colorScheme.primary
+                        when {
+                            isGlassDark -> Color.Black
+                            isSoftDark -> SoftDarkOnPrimary
+                            else -> MaterialTheme.colorScheme.primary
+                        }
                     } else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                 )
@@ -2543,13 +2561,16 @@ private fun SideNotepadPanel(
         )
 
         // Slide-out Drawer Panel on Right
+        val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
+        val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
+        val accent = MaterialTheme.colorScheme.primary
         Surface(
             modifier = Modifier
                 .fillMaxHeight()
                 .fillMaxWidth(0.92f)
                 .align(Alignment.CenterEnd),
-            color = if (vm.isDarkTheme.value) Color(0xFF0A0F17) else MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.35f)),
+            color = if (isGlassDark) Color(0xFF0A0F17) else MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, if (isSoftDark) SoftDarkBorder else accent.copy(alpha = 0.35f)),
             shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
             shadowElevation = 16.dp
         ) {
@@ -2569,7 +2590,7 @@ private fun SideNotepadPanel(
                         Icon(
                             IconEditNote,
                             contentDescription = null,
-                            tint = GlassHudCyan,
+                            tint = accent,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(Modifier.width(8.dp))
@@ -2586,7 +2607,7 @@ private fun SideNotepadPanel(
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.SemiBold
                                 ),
-                                color = GlassHudCyan
+                                color = accent
                             )
                         }
                     }
@@ -2619,8 +2640,8 @@ private fun SideNotepadPanel(
                     )
                     Surface(
                         modifier = Modifier.clickable { vm.showAddCustomFieldDialog.value = true },
-                        color = GlassHudCyan.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, GlassHudCyan),
+                        color = accent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, accent),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
@@ -2630,7 +2651,7 @@ private fun SideNotepadPanel(
                             Icon(
                                 Icons.Filled.Add,
                                 contentDescription = null,
-                                tint = GlassHudCyan,
+                                tint = accent,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
@@ -2639,7 +2660,7 @@ private fun SideNotepadPanel(
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = GlassHudCyan
+                                color = accent
                             )
                         }
                     }
@@ -2650,8 +2671,8 @@ private fun SideNotepadPanel(
                 // Station template info pill
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = GlassHudCyan.copy(alpha = 0.05f),
-                    border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.25f)),
+                    color = accent.copy(alpha = 0.05f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
@@ -2720,8 +2741,8 @@ private fun SideNotepadPanel(
                             vm.editingOptionCategory.value = EditableOptionCategory.NOTE_TAGS
                             vm.showOptionsEditorDialog.value = true
                         },
-                        color = GlassHudCyan.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.4f)),
+                        color = accent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Row(
@@ -2732,13 +2753,13 @@ private fun SideNotepadPanel(
                             Icon(
                                 Icons.Filled.Edit,
                                 contentDescription = "Edit tags",
-                                tint = GlassHudCyan,
+                                tint = accent,
                                 modifier = Modifier.size(11.dp)
                             )
                             Text(
                                 "Edit Tags",
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                color = GlassHudCyan
+                                color = accent
                             )
                         }
                     }
@@ -2786,8 +2807,8 @@ private fun SideNotepadPanel(
                 ) {
                     Surface(
                         modifier = Modifier.clickable { vm.appendUtcStamp() },
-                        color = GlassHudCyan.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.4f)),
+                        color = accent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
@@ -2797,7 +2818,7 @@ private fun SideNotepadPanel(
                             Icon(
                                 Icons.Filled.Add,
                                 contentDescription = null,
-                                tint = GlassHudCyan,
+                                tint = accent,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(Modifier.width(4.dp))
@@ -2806,7 +2827,7 @@ private fun SideNotepadPanel(
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = GlassHudCyan
+                                color = accent
                             )
                         }
                     }
@@ -2836,7 +2857,7 @@ private fun SideNotepadPanel(
                     },
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = GlassHudCyan,
+                        focusedBorderColor = accent,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f)
@@ -2864,10 +2885,13 @@ private fun CustomBoxItem(
     onValueChange: (String) -> Unit,
     onDelete: () -> Unit
 ) {
+    val accent = MaterialTheme.colorScheme.primary
+    val green = themeGreen(MaterialTheme.colorScheme)
+    val amber = themeAmber(MaterialTheme.colorScheme)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f),
-        border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.25f)),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
         shape = RoundedCornerShape(12.dp)
     ) {
         Column(Modifier.padding(10.dp)) {
@@ -2880,15 +2904,15 @@ private fun CustomBoxItem(
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Bold
                     ),
-                    color = GlassHudCyan
+                    color = accent
                 )
                 Spacer(Modifier.width(6.dp))
 
                 // Type badge
                 val (badgeBg, badgeText) = when (template.type) {
-                    CustomFieldType.DECIMAL -> GlassHudCyan.copy(alpha = 0.15f) to GlassHudCyan
-                    CustomFieldType.INTEGER -> Color(0xFF00E676).copy(alpha = 0.15f) to Color(0xFF00E676)
-                    CustomFieldType.TEXT -> Color(0xFFFFAB00).copy(alpha = 0.15f) to Color(0xFFFFAB00)
+                    CustomFieldType.DECIMAL -> accent.copy(alpha = 0.15f) to accent
+                    CustomFieldType.INTEGER -> green.copy(alpha = 0.15f) to green
+                    CustomFieldType.TEXT -> amber.copy(alpha = 0.15f) to amber
                 }
                 Surface(
                     color = badgeBg,
@@ -2954,7 +2978,7 @@ private fun CustomBoxItem(
                 ),
                 shape = RoundedCornerShape(8.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = GlassHudCyan,
+                    focusedBorderColor = accent,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)
@@ -2973,6 +2997,7 @@ private fun AddCustomFieldDialog(
     val labelState = remember { mutableStateOf("") }
     val typeState = remember { mutableStateOf(CustomFieldType.DECIMAL) }
     val unitState = remember { mutableStateOf("") }
+    val accent = MaterialTheme.colorScheme.primary
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2982,7 +3007,7 @@ private fun AddCustomFieldDialog(
                 Icon(
                     Icons.Filled.Add,
                     contentDescription = null,
-                    tint = GlassHudCyan,
+                    tint = accent,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(8.dp))
@@ -3031,10 +3056,10 @@ private fun AddCustomFieldDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { typeState.value = t },
-                            color = if (isSel) GlassHudCyan.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
+                            color = if (isSel) accent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isSel) GlassHudCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                if (isSel) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
                             ),
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -3045,12 +3070,12 @@ private fun AddCustomFieldDialog(
                                 Text(
                                     t.name,
                                     style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 11.sp),
-                                    color = if (isSel) GlassHudCyan else MaterialTheme.colorScheme.onSurface
+                                    color = if (isSel) accent else MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     display.substringAfter("(").substringBefore(")"),
                                     style = TextStyle(fontSize = 9.sp),
-                                    color = if (isSel) GlassHudCyan.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isSel) accent.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -3103,7 +3128,7 @@ private fun AddCustomFieldDialog(
                 },
                 enabled = labelState.value.isNotBlank()
             ) {
-                Text("Add Box", fontWeight = FontWeight.Bold, color = GlassHudCyan)
+                Text("Add Box", fontWeight = FontWeight.Bold, color = accent)
             }
         },
         dismissButton = {
@@ -3122,6 +3147,8 @@ private fun CursorFlowDialog(
     onDismiss: () -> Unit
 ) {
     var pickingFor by remember { mutableStateOf<FKey?>(null) }
+    val accent = MaterialTheme.colorScheme.primary
+    val amber = themeAmber(MaterialTheme.colorScheme)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -3142,7 +3169,7 @@ private fun CursorFlowDialog(
                 }
                 if (overrides.isNotEmpty()) {
                     TextButton(onClick = onResetAll) {
-                        Text("Reset", color = GlassHudAmber, fontWeight = FontWeight.Bold)
+                        Text("Reset", color = amber, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -3174,10 +3201,10 @@ private fun CursorFlowDialog(
                             .fillMaxWidth()
                             .clickable { pickingFor = key },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isCustom) GlassHudCyan.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                        color = if (isCustom) accent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
                         border = BorderStroke(
                             1.dp,
-                            if (isCustom) GlassHudCyan.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            if (isCustom) accent.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                         )
                     ) {
                         Row(
@@ -3194,8 +3221,8 @@ private fun CursorFlowDialog(
                                     "After ${key.label} → $targetLabel",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = when {
-                                        overrideVal == CURSOR_TARGET_DONE -> GlassHudAmber
-                                        isCustom -> GlassHudCyan
+                                        overrideVal == CURSOR_TARGET_DONE -> amber
+                                        isCustom -> accent
                                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     }
                                 )
@@ -3203,7 +3230,7 @@ private fun CursorFlowDialog(
                             Icon(
                                 Icons.Filled.KeyboardArrowRight,
                                 contentDescription = "Choose target",
-                                tint = if (isCustom) GlassHudCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = if (isCustom) accent else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -3212,7 +3239,7 @@ private fun CursorFlowDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Done", fontWeight = FontWeight.Bold, color = GlassHudCyan)
+                Text("Done", fontWeight = FontWeight.Bold, color = accent)
             }
         }
     )
@@ -3248,16 +3275,16 @@ private fun CursorFlowDialog(
                                 pickingFor = null
                             },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isDefaultSelected) GlassHudCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                        color = if (isDefaultSelected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
                         border = BorderStroke(
                             1.dp,
-                            if (isDefaultSelected) GlassHudCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            if (isDefaultSelected) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                         )
                     ) {
                         Text(
                             (if (isDefaultSelected) "● " else "") + "Use Default (${defaultNext?.label ?: "Done"})",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (isDefaultSelected) GlassHudCyan else MaterialTheme.colorScheme.onSurface,
+                            color = if (isDefaultSelected) accent else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                         )
                     }
@@ -3271,16 +3298,16 @@ private fun CursorFlowDialog(
                                 pickingFor = null
                             },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isDoneSelected) GlassHudAmber.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                        color = if (isDoneSelected) amber.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
                         border = BorderStroke(
                             1.dp,
-                            if (isDoneSelected) GlassHudAmber else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            if (isDoneSelected) amber else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                         )
                     ) {
                         Text(
                             (if (isDoneSelected) "● " else "") + "Done (Close Keyboard)",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (isDoneSelected) GlassHudAmber else MaterialTheme.colorScheme.onSurface,
+                            color = if (isDoneSelected) amber else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                         )
                     }
@@ -3297,17 +3324,17 @@ private fun CursorFlowDialog(
                                     pickingFor = null
                                 },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (isSelected) GlassHudCyan.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
+                            color = if (isSelected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) GlassHudCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                if (isSelected) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
                             )
                         ) {
                             Text(
                                 (if (isSelected) "● " else "") + candidate.label,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) GlassHudCyan else MaterialTheme.colorScheme.onSurface,
+                                color = if (isSelected) accent else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                             )
                         }
@@ -3337,6 +3364,9 @@ private fun OptionsEditorDialog(
     var newOptionText by remember(selectedCategory) { mutableStateOf("") }
     var editingIndex by remember(selectedCategory) { mutableStateOf<Int?>(null) }
     var editingText by remember(selectedCategory) { mutableStateOf("") }
+    val accent = MaterialTheme.colorScheme.primary
+    val amber = themeAmber(MaterialTheme.colorScheme)
+    val green = themeGreen(MaterialTheme.colorScheme)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -3359,7 +3389,7 @@ private fun OptionsEditorDialog(
                     editingIndex = null
                     onReset()
                 }) {
-                    Text("Reset", color = GlassHudAmber, fontWeight = FontWeight.Bold)
+                    Text("Reset", color = amber, fontWeight = FontWeight.Bold)
                 }
             }
         },
@@ -3380,16 +3410,16 @@ private fun OptionsEditorDialog(
                         Surface(
                             modifier = Modifier.clickable { onSelectCategory(cat) },
                             shape = RoundedCornerShape(999.dp),
-                            color = if (isSel) GlassHudCyan.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                            color = if (isSel) accent.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isSel) GlassHudCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                if (isSel) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
                             )
                         ) {
                             Text(
                                 cat.title,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = if (isSel) GlassHudCyan else MaterialTheme.colorScheme.onSurface,
+                                color = if (isSel) accent else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
@@ -3416,12 +3446,12 @@ private fun OptionsEditorDialog(
                             newOptionText = ""
                         },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (newOptionText.isNotBlank()) GlassHudCyan else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        color = if (newOptionText.isNotBlank()) accent else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                     ) {
                         Text(
                             "+ Add",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = if (newOptionText.isNotBlank()) Color(0xFF001018) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (newOptionText.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
                         )
                     }
@@ -3440,10 +3470,10 @@ private fun OptionsEditorDialog(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp),
-                            color = if (isEditingThis) GlassHudCyan.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f),
+                            color = if (isEditingThis) accent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isEditingThis) GlassHudCyan else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                if (isEditingThis) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                             )
                         ) {
                             if (isEditingThis) {
@@ -3468,7 +3498,7 @@ private fun OptionsEditorDialog(
                                         },
                                         modifier = Modifier.size(32.dp)
                                     ) {
-                                        Icon(Icons.Filled.Check, contentDescription = "Save rename", tint = GlassHudGreen)
+                                        Icon(Icons.Filled.Check, contentDescription = "Save rename", tint = green)
                                     }
                                     IconButton(
                                         onClick = { editingIndex = null },
@@ -3543,10 +3573,250 @@ private fun OptionsEditorDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Done", fontWeight = FontWeight.Bold, color = GlassHudCyan)
+                Text("Done", fontWeight = FontWeight.Bold, color = accent)
             }
         }
     )
+}
+
+@Composable
+private fun SettingsDialog(
+    vm: ObservationViewModel,
+    onDismiss: () -> Unit
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val currentMode = vm.themeMode.value
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Column {
+                Text("Settings", fontWeight = FontWeight.Bold)
+                Text(
+                    "Appearance, limits, cursor flow & updates",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "APPEARANCE",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.9.sp
+                    ),
+                    color = accent
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AppThemeMode.values().forEach { mode ->
+                        val isSel = currentMode == mode
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { vm.setThemeMode(mode) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSel) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(
+                                if (isSel) 1.5.dp else 1.dp,
+                                if (isSel) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                            )
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    mode.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isSel) accent else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Google Glass HUD",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                        )
+                        Switch(
+                            checked = currentMode == AppThemeMode.GLASS_HUD,
+                            onCheckedChange = { vm.setGlassHudEnabled(it) }
+                        )
+                    }
+                }
+
+                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                Text(
+                    "OBSERVATION & INPUT",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.9.sp
+                    ),
+                    color = accent
+                )
+
+                SettingsActionRow(
+                    icon = Icons.Filled.Settings,
+                    title = "Validation limits",
+                    subtitle = if (vm.validationLimits.value.enabled) "Active" else "Off",
+                    onClick = { vm.showLimitsDialog.value = true }
+                )
+
+                SettingsActionRow(
+                    icon = Icons.Filled.ArrowForward,
+                    title = "Cursor flow (next box)",
+                    subtitle = if (vm.cursorNextOverrides.value.isEmpty()) "Default sequence" else "${vm.cursorNextOverrides.value.size} custom",
+                    onClick = { vm.showCursorFlowDialog.value = true }
+                )
+
+                SettingsActionRow(
+                    icon = Icons.Filled.Edit,
+                    title = "Edit picker options",
+                    subtitle = "Wind dir, ground, okta & note tags",
+                    onClick = { vm.showOptionsEditorDialog.value = true }
+                )
+
+                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                Text(
+                    "UPDATES",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.9.sp
+                    ),
+                    color = accent
+                )
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !vm.isCheckingUpdate.value) {
+                            vm.checkForUpdates(isManual = true)
+                        },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (vm.isCheckingUpdate.value) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = "Check for updates",
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Check for updates",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                "Current: v${vm.currentAppVersion}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            vm.updateStatusMessage.value?.let { msg ->
+                                Text(
+                                    msg,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Done", fontWeight = FontWeight.Bold, color = accent)
+            }
+        }
+    )
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                icon,
+                contentDescription = title,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                Icons.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
