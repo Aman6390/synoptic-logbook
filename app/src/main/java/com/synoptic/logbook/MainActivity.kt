@@ -1,6 +1,9 @@
 package com.synoptic.logbook
 
 import android.app.Activity
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -131,6 +134,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -254,6 +259,37 @@ val IconEditNote: ImageVector by lazy {
         lineToRelative(6.12f, -6.12f)
         lineToRelative(-2.12f, -2.12f)
         lineTo(12f, 19.88f)
+        close()
+    }.build()
+}
+
+val IconFlashlight: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Flashlight",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).path(fill = SolidColor(Color.White)) {
+        moveTo(6f, 2f)
+        horizontalLineToRelative(12f)
+        verticalLineToRelative(3f)
+        horizontalLineTo(6f)
+        close()
+        moveTo(6f, 7f)
+        horizontalLineToRelative(12f)
+        verticalLineToRelative(1f)
+        lineToRelative(-2f, 3f)
+        verticalLineToRelative(11f)
+        horizontalLineTo(8f)
+        verticalLineTo(11f)
+        lineTo(6f, 8f)
+        close()
+        moveTo(12f, 13.5f)
+        curveToRelative(-0.83f, 0f, -1.5f, 0.67f, -1.5f, 1.5f)
+        reflectiveCurveToRelative(0.67f, 1.5f, 1.5f, 1.5f)
+        reflectiveCurveToRelative(1.5f, -0.67f, 1.5f, -1.5f)
+        reflectiveCurveToRelative(-0.67f, -1.5f, -1.5f, -1.5f)
         close()
     }.build()
 }
@@ -581,6 +617,49 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
     val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
+    val context = LocalContext.current
+    val cameraManager = remember(context) {
+        context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+    }
+    val torchCameraId = remember(cameraManager) {
+        try {
+            cameraManager?.cameraIdList?.firstOrNull { id ->
+                val chars = cameraManager.getCameraCharacteristics(id)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val isBack = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                hasFlash && isBack
+            } ?: cameraManager?.cameraIdList?.firstOrNull { id ->
+                cameraManager.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+    var isFlashlightOn by remember { mutableStateOf(false) }
+
+    DisposableEffect(cameraManager, torchCameraId) {
+        if (cameraManager == null || torchCameraId == null) {
+            onDispose {}
+        } else {
+            val callback = object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    if (cameraId == torchCameraId) {
+                        isFlashlightOn = enabled
+                    }
+                }
+
+                override fun onTorchModeUnavailable(cameraId: String) {
+                    if (cameraId == torchCameraId) {
+                        isFlashlightOn = false
+                    }
+                }
+            }
+            cameraManager.registerTorchCallback(callback, null)
+            onDispose {
+                cameraManager.unregisterTorchCallback(callback)
+            }
+        }
+    }
 
     // MVVM: all state + logic lives in ObservationViewModel; this composable
     // only observes it. Aliases keep the UI body readable.
@@ -758,7 +837,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                     }
                 }
 
-                // Sub-Header Row: Left (Record Navigation Pill), Right (Auto-save status)
+                // Sub-Header Row: Left (Record Navigation Pill + Flashlight), Right (Auto-save status)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -767,51 +846,104 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = when {
-                            isGlassDark -> Color.White.copy(alpha = 0.05f)
-                            isSoftDark -> SoftDarkSurfaceVariant.copy(alpha = 0.7f)
-                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            when {
-                                isGlassDark -> Color.White.copy(alpha = 0.12f)
-                                isSoftDark -> SoftDarkBorder
-                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                            }
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = when {
+                                isGlassDark -> Color.White.copy(alpha = 0.05f)
+                                isSoftDark -> SoftDarkSurfaceVariant.copy(alpha = 0.7f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    isGlassDark -> Color.White.copy(alpha = 0.12f)
+                                    isSoftDark -> SoftDarkBorder
+                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                }
+                            )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { vm.goOlder() },
+                                    enabled = canGoOlder && !vm.isScreenLocked.value,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.KeyboardArrowLeft,
+                                        contentDescription = "Older entry",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Text(
+                                    text = posLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                                IconButton(
+                                    onClick = { vm.goNewer() },
+                                    enabled = canGoNewer && !vm.isScreenLocked.value,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.KeyboardArrowRight,
+                                        contentDescription = "Newer entry",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Flashlight toggle button right next to NEW capsule (locked when screen is locked)
+                        val canToggleFlash = torchCameraId != null && !vm.isScreenLocked.value
+                        val flashAmber = themeAmber(MaterialTheme.colorScheme)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = when {
+                                isFlashlightOn -> flashAmber.copy(alpha = 0.22f)
+                                isGlassDark -> Color.White.copy(alpha = 0.05f)
+                                isSoftDark -> SoftDarkSurfaceVariant.copy(alpha = 0.7f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    isFlashlightOn -> flashAmber.copy(alpha = 0.75f)
+                                    isGlassDark -> Color.White.copy(alpha = 0.12f)
+                                    isSoftDark -> SoftDarkBorder
+                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                }
+                            )
                         ) {
                             IconButton(
-                                onClick = { vm.goOlder() },
-                                enabled = canGoOlder && !vm.isScreenLocked.value,
-                                modifier = Modifier.size(28.dp)
+                                onClick = {
+                                    val camId = torchCameraId ?: return@IconButton
+                                    val next = !isFlashlightOn
+                                    try {
+                                        cameraManager?.setTorchMode(camId, next)
+                                        isFlashlightOn = next
+                                    } catch (_: Exception) {
+                                        // Ignore if torch unavailable or restricted
+                                    }
+                                },
+                                enabled = canToggleFlash,
+                                modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(
-                                    Icons.Filled.KeyboardArrowLeft,
-                                    contentDescription = "Older entry",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Text(
-                                text = posLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                            IconButton(
-                                onClick = { vm.goNewer() },
-                                enabled = canGoNewer && !vm.isScreenLocked.value,
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.KeyboardArrowRight,
-                                    contentDescription = "Newer entry",
-                                    modifier = Modifier.size(18.dp)
+                                    imageVector = IconFlashlight,
+                                    contentDescription = if (isFlashlightOn) "Turn off flashlight" else "Turn on flashlight",
+                                    tint = when {
+                                        !canToggleFlash -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                        isFlashlightOn -> flashAmber
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -1054,72 +1186,133 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
     }
 
     // Unified Ambidextrous Matrix Picker for all 4 Cloud Amount fields
-    val activeOktaPicker = when {
-        showTotalOktaPicker.value -> OktaPickerTarget(
+    val activeMatrixPicker = when {
+        showTotalOktaPicker.value -> MatrixPickerTarget(
             title = "Total cloud amount (oktas)",
+            options = vm.oktaOptions.value,
             selected = totalCloud.value,
+            columns = 3,
+            isOkta = true,
             onSelect = {
                 totalCloud.value = it
                 showTotalOktaPicker.value = false
                 advance(FKey.TOTAL_CLOUD)
             },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
+                vm.showOptionsEditorDialog.value = true
+            },
             onDismiss = { showTotalOktaPicker.value = false }
         )
-        showLowOktaPicker.value -> OktaPickerTarget(
+        showLowOktaPicker.value -> MatrixPickerTarget(
             title = "Low cloud amount (oktas)",
+            options = vm.oktaOptions.value,
             selected = lowCloudAmount.value,
+            columns = 3,
+            isOkta = true,
             onSelect = {
                 lowCloudAmount.value = it
                 showLowOktaPicker.value = false
                 advance(FKey.LOW_OKTA)
             },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
+                vm.showOptionsEditorDialog.value = true
+            },
             onDismiss = { showLowOktaPicker.value = false }
         )
-        showMedOktaPicker.value -> OktaPickerTarget(
+        showMedOktaPicker.value -> MatrixPickerTarget(
             title = "Medium cloud amount (oktas)",
+            options = vm.oktaOptions.value,
             selected = mediumCloudAmount.value,
+            columns = 3,
+            isOkta = true,
             onSelect = {
                 mediumCloudAmount.value = it
                 showMedOktaPicker.value = false
                 advance(FKey.MED_OKTA)
             },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
+                vm.showOptionsEditorDialog.value = true
+            },
             onDismiss = { showMedOktaPicker.value = false }
         )
-        showHighOktaPicker.value -> OktaPickerTarget(
+        showHighOktaPicker.value -> MatrixPickerTarget(
             title = "High cloud amount (oktas)",
+            options = vm.oktaOptions.value,
             selected = highCloudAmount.value,
+            columns = 3,
+            isOkta = true,
             onSelect = {
                 highCloudAmount.value = it
                 showHighOktaPicker.value = false
                 advance(FKey.HIGH_OKTA)
             },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
+                vm.showOptionsEditorDialog.value = true
+            },
             onDismiss = { showHighOktaPicker.value = false }
+        )
+        showWindPicker.value -> MatrixPickerTarget(
+            title = "Wind direction",
+            options = vm.windDirectionOptions.value,
+            selected = windDirection.value,
+            columns = 3,
+            isOkta = false,
+            onSelect = {
+                windDirection.value = it
+                showWindPicker.value = false
+                advance(FKey.WIND_DIR)
+            },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.WIND_DIR
+                vm.showOptionsEditorDialog.value = true
+            },
+            onDismiss = { showWindPicker.value = false }
+        )
+        showGroundPicker.value -> MatrixPickerTarget(
+            title = "Ground condition",
+            options = vm.groundOptions.value,
+            selected = ground.value,
+            columns = 2,
+            isOkta = false,
+            onSelect = {
+                ground.value = it
+                showGroundPicker.value = false
+                advance(FKey.GROUND)
+            },
+            onEditOptions = {
+                vm.editingOptionCategory.value = EditableOptionCategory.GROUND
+                vm.showOptionsEditorDialog.value = true
+            },
+            onDismiss = { showGroundPicker.value = false }
         )
         else -> null
     }
 
-    BackHandler(enabled = activeOktaPicker != null) {
-        activeOktaPicker?.onDismiss?.invoke()
+    BackHandler(enabled = activeMatrixPicker != null) {
+        activeMatrixPicker?.onDismiss?.invoke()
     }
 
     AnimatedVisibility(
-        visible = activeOktaPicker != null,
+        visible = activeMatrixPicker != null,
         enter = fadeIn(tween(160)),
         exit = fadeOut(tween(140))
     ) {
-        activeOktaPicker?.let { target ->
-            CloudOktaMatrixSheet(
+        activeMatrixPicker?.let { target ->
+            OptionMatrixSheet(
                 title = target.title,
-                options = vm.oktaOptions.value,
+                options = target.options,
                 selected = target.selected,
+                columns = target.columns,
+                isOkta = target.isOkta,
                 thumbDock = vm.oktaThumbDock.value,
                 isGlassDark = isGlassDark,
                 onSelectDock = { vm.setOktaThumbDock(it) },
                 onSelect = target.onSelect,
-                onEditOptions = {
-                    vm.editingOptionCategory.value = EditableOptionCategory.OKTA
-                    vm.showOptionsEditorDialog.value = true
-                },
+                onEditOptions = target.onEditOptions,
                 onDismiss = target.onDismiss
             )
         }
@@ -1169,40 +1362,6 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                 vm.setManualDate(pickedDate)
             },
             onDismiss = { showHourPicker.value = false }
-        )
-    }
-    if (showWindPicker.value) {
-        SelectionDialog(
-            title = "Wind direction",
-            options = vm.windDirectionOptions.value,
-            selected = windDirection.value,
-            onSelect = {
-                windDirection.value = it
-                showWindPicker.value = false
-                advance(FKey.WIND_DIR) // continue the focus chain after picking
-            },
-            onEditOptions = {
-                vm.editingOptionCategory.value = EditableOptionCategory.WIND_DIR
-                vm.showOptionsEditorDialog.value = true
-            },
-            onDismiss = { showWindPicker.value = false }
-        )
-    }
-    if (showGroundPicker.value) {
-        SelectionDialog(
-            title = "Ground condition",
-            options = vm.groundOptions.value,
-            selected = ground.value,
-            onSelect = {
-                ground.value = it
-                showGroundPicker.value = false
-                advance(FKey.GROUND) // continue the focus chain after picking
-            },
-            onEditOptions = {
-                vm.editingOptionCategory.value = EditableOptionCategory.GROUND
-                vm.showOptionsEditorDialog.value = true
-            },
-            onDismiss = { showGroundPicker.value = false }
         )
     }
 }
@@ -1599,86 +1758,24 @@ private fun PickerField(
     }
 }
 
-@Composable
-private fun SelectionDialog(
-    title: String,
-    options: List<String>,
-    selected: String,
-    onSelect: (String) -> Unit,
-    onEditOptions: (() -> Unit)? = null,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(20.dp),
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(title, modifier = Modifier.weight(1f))
-                if (onEditOptions != null) {
-                    val accent = MaterialTheme.colorScheme.primary
-                    Surface(
-                        modifier = Modifier
-                            .padding(start = 8.dp)
-                            .clickable { onEditOptions() },
-                        color = accent.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.Edit,
-                                contentDescription = "Edit options",
-                                tint = accent,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                "Edit",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = accent
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        text = {
-            Column(
-                Modifier
-                    .heightIn(max = 400.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                options.forEach { opt ->
-                    TextButton(onClick = { onSelect(opt) }, modifier = Modifier.fillMaxWidth()) {
-                        Text((if (opt == selected) "● " else "") + opt)
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
-    )
-}
-
-private data class OktaPickerTarget(
+private data class MatrixPickerTarget(
     val title: String,
+    val options: List<String>,
     val selected: String,
+    val columns: Int,
+    val isOkta: Boolean,
     val onSelect: (String) -> Unit,
+    val onEditOptions: () -> Unit,
     val onDismiss: () -> Unit
 )
 
 @Composable
-private fun CloudOktaMatrixSheet(
+private fun OptionMatrixSheet(
     title: String,
     options: List<String>,
     selected: String,
+    columns: Int,
+    isOkta: Boolean,
     thumbDock: OktaThumbDock,
     isGlassDark: Boolean,
     onSelectDock: (OktaThumbDock) -> Unit,
@@ -1687,7 +1784,13 @@ private fun CloudOktaMatrixSheet(
     onDismiss: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    val (gridRows, hasSlash) = remember(options) { splitOktaMatrixOptions(options) }
+    val (gridRows, hasSlash) = remember(options, columns, isOkta) {
+        if (isOkta) {
+            splitOktaMatrixOptions(options)
+        } else {
+            options.chunked(columns.coerceAtLeast(1)) to false
+        }
+    }
 
     val targetBias = when (thumbDock) {
         OktaThumbDock.LEFT -> -1f
@@ -1870,69 +1973,94 @@ private fun CloudOktaMatrixSheet(
                             .fillMaxWidth(animatedWidthFraction),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        gridRows.forEach { rowItems ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rowItems.forEach { opt ->
-                                    val isSel = opt == selected
-                                    val sub = oktaSkyMeaning(opt)
-                                    val tileInteraction = remember { MutableInteractionSource() }
-                                    val pressed by tileInteraction.collectIsPressedAsState()
-                                    val tileScale by animateFloatAsState(
-                                        targetValue = if (pressed) 0.93f else 1f,
-                                        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
-                                        label = "oktaTileScale"
-                                    )
-                                    Surface(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(if (thumbDock == OktaThumbDock.CENTER) 58.dp else 52.dp)
-                                            .graphicsLayer {
-                                                scaleX = tileScale
-                                                scaleY = tileScale
-                                            }
-                                            .clickable(
-                                                interactionSource = tileInteraction,
-                                                indication = null
-                                            ) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSelect(opt)
-                                            },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (isSel) accent.copy(alpha = 0.2f) else tileBg,
-                                        border = BorderStroke(
-                                            if (isSel) 1.5.dp else 1.dp,
-                                            if (isSel) accent else tileBorder
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            gridRows.forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowItems.forEach { opt ->
+                                        val isSel = opt == selected
+                                        val sub = if (isOkta) oktaSkyMeaning(opt) else ""
+                                        val tileInteraction = remember { MutableInteractionSource() }
+                                        val pressed by tileInteraction.collectIsPressedAsState()
+                                        val tileScale by animateFloatAsState(
+                                            targetValue = if (pressed) 0.93f else 1f,
+                                            animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+                                            label = "matrixTileScale"
                                         )
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.fillMaxSize(),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            Text(
-                                                text = opt,
-                                                style = MaterialTheme.typography.titleLarge.copy(
-                                                    fontSize = if (opt.length <= 2) 20.sp else 13.sp,
-                                                    fontWeight = FontWeight.ExtraBold
-                                                ),
-                                                color = if (isSel) accent else MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1
+                                        val tileHeight = when {
+                                            isOkta && thumbDock == OktaThumbDock.CENTER -> 58.dp
+                                            isOkta -> 52.dp
+                                            thumbDock == OktaThumbDock.CENTER -> 50.dp
+                                            else -> 46.dp
+                                        }
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(tileHeight)
+                                                .graphicsLayer {
+                                                    scaleX = tileScale
+                                                    scaleY = tileScale
+                                                }
+                                                .clickable(
+                                                    interactionSource = tileInteraction,
+                                                    indication = null
+                                                ) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onSelect(opt)
+                                                },
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (isSel) accent.copy(alpha = 0.2f) else tileBg,
+                                            border = BorderStroke(
+                                                if (isSel) 1.5.dp else 1.dp,
+                                                if (isSel) accent else tileBorder
                                             )
-                                            if (sub.isNotEmpty()) {
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
+                                            ) {
                                                 Text(
-                                                    text = if (isSel) "$sub ✓" else sub,
-                                                    style = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
-                                                    color = if (isSel) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    text = if (!isOkta && isSel) "$opt ✓" else opt,
+                                                    style = if (isOkta) {
+                                                        MaterialTheme.typography.titleLarge.copy(
+                                                            fontSize = if (opt.length <= 2) 20.sp else 13.sp,
+                                                            fontWeight = FontWeight.ExtraBold
+                                                        )
+                                                    } else {
+                                                        MaterialTheme.typography.labelLarge.copy(
+                                                            fontSize = 13.sp,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    },
+                                                    color = if (isSel) accent else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = if (isOkta) 1 else 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center
                                                 )
+                                                if (sub.isNotEmpty()) {
+                                                    Text(
+                                                        text = if (isSel) "$sub ✓" else sub,
+                                                        style = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                                        color = if (isSel) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                }
-                                repeat(3 - rowItems.size) {
-                                    Spacer(Modifier.weight(1f))
+                                    repeat((columns - rowItems.size).coerceAtLeast(0)) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
