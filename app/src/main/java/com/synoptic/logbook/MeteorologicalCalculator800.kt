@@ -1,10 +1,11 @@
 package com.synoptic.logbook
 
 import android.content.Context
-import java.io.BufferedReader
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -34,8 +35,22 @@ object MeteorologicalCalculator800 {
     private var hiWbMin = 20.5
     private var hiWbMax = 30.0
 
-    var isLoaded = false
+    private val _isLoadedFlow = MutableStateFlow(false)
+    val isLoadedFlow: StateFlow<Boolean> = _isLoadedFlow
+
+    @Volatile
+    var isLoaded: Boolean = false
         private set
+
+    suspend fun awaitLoaded() {
+        if (!isLoaded) _isLoadedFlow.first { it }
+    }
+
+    @Synchronized
+    internal fun resetForTesting() {
+        isLoaded = false
+        _isLoadedFlow.value = false
+    }
 
     data class PsychroResult(
         val dewPoint: Double?,
@@ -60,6 +75,8 @@ object MeteorologicalCalculator800 {
      */
     @Synchronized
     fun loadTablesFromStreams(openStream: (String) -> InputStream) {
+        isLoaded = false
+        _isLoadedFlow.value = false
         dpTable.clear()
         rhTable.clear()
         dpHighTable.clear()
@@ -111,6 +128,7 @@ object MeteorologicalCalculator800 {
         }
 
         isLoaded = true
+        _isLoadedFlow.value = true
     }
 
     private fun formatAxis(raw: String): String? {
@@ -122,8 +140,7 @@ object MeteorologicalCalculator800 {
         stream: InputStream,
         target: MutableMap<String, MutableMap<String, Double>>
     ): List<Double> {
-        val reader = BufferedReader(InputStreamReader(stream))
-        val lines = reader.readLines()
+        val lines = stream.bufferedReader().use { reader -> reader.readLines() }
         if (lines.size < 2) return emptyList()
 
         // Line 0 is description ("Dry Bulb,wet bult,,,,...")
@@ -161,8 +178,7 @@ object MeteorologicalCalculator800 {
         stream: InputStream,
         target: MutableMap<String, MutableMap<String, Double>>
     ): List<Double> {
-        val reader = BufferedReader(InputStreamReader(stream))
-        val lines = reader.readLines()
+        val lines = stream.bufferedReader().use { reader -> reader.readLines() }
         if (lines.isEmpty()) return emptyList()
 
         // Line 0 contains column headers (first item is "Dry Bulb")
@@ -196,8 +212,7 @@ object MeteorologicalCalculator800 {
     }
 
     private fun loadVpTable(stream: InputStream) {
-        val reader = BufferedReader(InputStreamReader(stream))
-        val lines = reader.readLines()
+        val lines = stream.bufferedReader().use { reader -> reader.readLines() }
         if (lines.isEmpty()) return
 
         // Columns are 0.0, 0.1, 0.2 ... 0.9
@@ -233,8 +248,7 @@ object MeteorologicalCalculator800 {
     }
 
     private fun loadBarReductionTable(stream: InputStream) {
-        val reader = BufferedReader(InputStreamReader(stream))
-        val lines = reader.readLines()
+        val lines = stream.bufferedReader().use { reader -> reader.readLines() }
         if (lines.isEmpty()) return
 
         val headerParts = lines[0].split(",").map { it.trim() }
@@ -257,8 +271,7 @@ object MeteorologicalCalculator800 {
     }
 
     private fun loadCorrectionTable(stream: InputStream) {
-        val reader = BufferedReader(InputStreamReader(stream))
-        val lines = reader.readLines()
+        val lines = stream.bufferedReader().use { reader -> reader.readLines() }
         if (lines.isEmpty()) return
 
         val headerParts = lines[0].split(",").map { it.trim() }

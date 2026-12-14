@@ -418,6 +418,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     ModalNavigationDrawer(
                         drawerState = drawerState,
+                        gesturesEnabled = !vm.isScreenLocked.value,
                         drawerContent = {
                             ModalDrawerSheet(
                                 drawerContainerColor = MaterialTheme.colorScheme.surface,
@@ -729,18 +730,17 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
     fun advance(from: FKey) {
         val nextKey = resolveNextFocusTarget(from, visibleChain, cursorOverrides)
         if (nextKey == null) {
-            focusManager.clearFocus() // End of chain or explicit Done: close the keyboard
-        } else {
-            requesters[nextKey]?.requestFocus()
-            when (nextKey) {
-                FKey.WIND_DIR -> showWindPicker.value = true
-                FKey.GROUND -> showGroundPicker.value = true
-                FKey.LOW_OKTA -> showLowOktaPicker.value = true
-                FKey.MED_OKTA -> showMedOktaPicker.value = true
-                FKey.HIGH_OKTA -> showHighOktaPicker.value = true
-                FKey.TOTAL_CLOUD -> showTotalOktaPicker.value = true
-                else -> Unit
-            }
+            focusManager.clearFocus()
+            return
+        }
+        when (nextKey) {
+            FKey.WIND_DIR -> { focusManager.clearFocus(); showWindPicker.value = true }
+            FKey.GROUND -> { focusManager.clearFocus(); showGroundPicker.value = true }
+            FKey.LOW_OKTA -> { focusManager.clearFocus(); showLowOktaPicker.value = true }
+            FKey.MED_OKTA -> { focusManager.clearFocus(); showMedOktaPicker.value = true }
+            FKey.HIGH_OKTA -> { focusManager.clearFocus(); showHighOktaPicker.value = true }
+            FKey.TOTAL_CLOUD -> { focusManager.clearFocus(); showTotalOktaPicker.value = true }
+            else -> runCatching { requesters[nextKey]?.requestFocus() }
         }
     }
 
@@ -779,7 +779,10 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                 ) {
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onMenuClick) {
+                            IconButton(
+                                onClick = onMenuClick,
+                                enabled = !vm.isScreenLocked.value
+                            ) {
                                 Icon(Icons.Filled.Menu, contentDescription = "Open menu")
                             }
                             IconButton(
@@ -792,7 +795,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                     }
                     SynopticHourCapsule(
                         hourText = "$selectedHour UTC",
-                        isAuto = isAuto,
+                        isAuto = vm.isAuto && vm.isAutoDate,
                         onClick = { if (!vm.isScreenLocked.value) showHourPicker.value = true }
                     )
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
@@ -804,6 +807,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                             Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
                                 IconButton(
                                     onClick = { vm.showSideNotepad.value = true },
+                                    enabled = !vm.isScreenLocked.value,
                                     modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(
@@ -828,6 +832,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                                 isGlassDark = isGlassDark,
                                 onLock = {
                                     focusManager.clearFocus()
+                                    vm.showSideNotepad.value = false
                                     vm.lockScreen()
                                 },
                                 onUnlock = { vm.unlockScreen() },
@@ -1059,7 +1064,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 DecimalField("RH %", rh, Modifier.weight(1f), link(FKey.RH))
-                DecimalField("Vapour", vapourPressure, Modifier.weight(1f), link(FKey.VAPOUR))
+                DecimalField("Vapour", vapourPressure, Modifier.weight(1f), link(FKey.VAPOUR), maxDecimals = 2)
                 VisibilityField(visibility, Modifier.weight(1f), link(FKey.VIS))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1599,21 +1604,29 @@ private fun TextFieldCell(
     )
 }
 
-/** One-decimal numeric field, e.g. 36.2 (allows a leading minus for temps). */
+internal fun decimalInputRegex(maxDecimals: Int): Regex =
+    if (maxDecimals <= 0) Regex("^-?\\d*$") else Regex("^-?\\d*(\\.\\d{0,$maxDecimals})?$")
+
+internal fun isValidDecimalInput(raw: String, maxDecimals: Int = 1): Boolean =
+    raw.isEmpty() || decimalInputRegex(maxDecimals).matches(raw)
+
+/** Numeric decimal field, defaulting to 1 decimal place (allows a leading minus for temps). */
 @Composable
 private fun DecimalField(
     label: String,
     state: MutableState<String>,
     modifier: Modifier = Modifier,
     focusLink: Pair<FocusRequester?, (() -> Unit)?>? = null,
-    isError: Boolean = false
+    isError: Boolean = false,
+    maxDecimals: Int = 1
 ) {
     val isLocked = LocalIsScreenLocked.current
     val fm = LocalFocusManager.current
+    val decimalRegex = remember(maxDecimals) { decimalInputRegex(maxDecimals) }
     OutlinedTextField(
         value = state.value,
         onValueChange = { raw ->
-            if (raw.isEmpty() || Regex("^-?\\d*(\\.\\d?)?$").matches(raw)) state.value = raw
+            if (raw.isEmpty() || decimalRegex.matches(raw)) state.value = raw
         },
         readOnly = isLocked,
         label = { Text(label, maxLines = 1) },
@@ -2677,6 +2690,7 @@ private fun SideNotepadPanel(
     vm: ObservationViewModel,
     onClose: () -> Unit
 ) {
+    val isLocked = LocalIsScreenLocked.current
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
@@ -2767,7 +2781,7 @@ private fun SideNotepadPanel(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Surface(
-                        modifier = Modifier.clickable { vm.showAddCustomFieldDialog.value = true },
+                        modifier = Modifier.clickable(enabled = !isLocked) { vm.showAddCustomFieldDialog.value = true },
                         color = accent.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, accent),
                         shape = RoundedCornerShape(8.dp)
@@ -2865,7 +2879,7 @@ private fun SideNotepadPanel(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Surface(
-                        modifier = Modifier.clickable {
+                        modifier = Modifier.clickable(enabled = !isLocked) {
                             vm.editingOptionCategory.value = EditableOptionCategory.NOTE_TAGS
                             vm.showOptionsEditorDialog.value = true
                         },
@@ -2906,7 +2920,7 @@ private fun SideNotepadPanel(
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { vm.appendRemark(tag) },
+                                    .clickable(enabled = !isLocked) { vm.appendRemark(tag) },
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                                 shape = RoundedCornerShape(999.dp)
@@ -2934,7 +2948,7 @@ private fun SideNotepadPanel(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Surface(
-                        modifier = Modifier.clickable { vm.appendUtcStamp() },
+                        modifier = Modifier.clickable(enabled = !isLocked) { vm.appendUtcStamp() },
                         color = accent.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
                         shape = RoundedCornerShape(8.dp)
@@ -2964,7 +2978,7 @@ private fun SideNotepadPanel(
                         Text(
                             "Clear text",
                             style = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.error),
-                            modifier = Modifier.clickable { vm.remarks.value = "" }
+                            modifier = Modifier.clickable(enabled = !isLocked) { vm.remarks.value = "" }
                         )
                     }
                 }
@@ -2974,6 +2988,7 @@ private fun SideNotepadPanel(
                 OutlinedTextField(
                     value = vm.remarks.value,
                     onValueChange = { vm.remarks.value = it },
+                    readOnly = isLocked,
                     minLines = 4,
                     maxLines = 8,
                     placeholder = {
@@ -3013,6 +3028,7 @@ private fun CustomBoxItem(
     onValueChange: (String) -> Unit,
     onDelete: () -> Unit
 ) {
+    val isLocked = LocalIsScreenLocked.current
     val accent = MaterialTheme.colorScheme.primary
     val green = themeGreen(MaterialTheme.colorScheme)
     val amber = themeAmber(MaterialTheme.colorScheme)
@@ -3074,6 +3090,7 @@ private fun CustomBoxItem(
 
                 IconButton(
                     onClick = onDelete,
+                    enabled = !isLocked,
                     modifier = Modifier.size(24.dp)
                 ) {
                     Icon(
@@ -3090,6 +3107,7 @@ private fun CustomBoxItem(
             OutlinedTextField(
                 value = value,
                 onValueChange = onValueChange,
+                readOnly = isLocked,
                 singleLine = template.type != CustomFieldType.TEXT,
                 placeholder = {
                     Text(

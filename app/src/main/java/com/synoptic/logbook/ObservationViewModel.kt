@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------------------
@@ -264,6 +265,62 @@ internal fun shouldSkipLoadedAutoCalc(
     loadedBaseline: Pair<String, String>?
 ): Boolean = loadedBaseline != null && firstInput == loadedBaseline.first && secondInput == loadedBaseline.second
 
+internal fun shouldAutoSyncClock(
+    manualHour: String?,
+    manualDate: String?,
+    viewIndex: Int?
+): Boolean = manualHour == null && manualDate == null && viewIndex == null
+
+internal fun csvEscape(s: String): String = "\"${s.replace("\"", "\"\"")}\""
+
+internal fun buildCsvExport(list: List<WeatherObservationEntity>): String {
+    val header = "ID,Date_UTC,Hour_UTC,DryBulb_C,WetBulb_C,DewPoint_C,RH_Pct,VapourPressure,WindSpeed_kt,WindDir,TotalCloud,Visibility,LowCloudType,MedCloudType,HighCloudType,LowCloudOkta,MedCloudOkta,HighCloudOkta,SLP_hPa,PastSLP_hPa,PressureDiff,MSLP_hPa,MaxTemp_C,MaxTempSet_C,MinTemp_C,MinTempSet_C,Rain_mm,GroundCondition,Evaporation_mm,WaterTemp_C,Remarks,CustomFields\n"
+    val rows = list.joinToString("\n") { e ->
+        listOf(
+            e.id, e.dateUtc, e.synopticHourUtc, e.dryBulbC, e.wetBulbC, e.dewPointC,
+            e.relativeHumidityPct, e.vapourPressure, e.windSpeedKt, csvEscape(e.windDirectionCode),
+            e.totalCloudAmount, e.visibilityCode, csvEscape(e.lowCloudType), csvEscape(e.mediumCloudType),
+            csvEscape(e.highCloudType), e.lowCloudAmount, e.mediumCloudAmount, e.highCloudAmount,
+            e.slp, e.pastSlp, e.pressureChange, e.mslp, e.maxTempC, e.maxTempAfterSetC,
+            e.minTempC, e.minTempAfterSetC, e.rainMm, csvEscape(e.groundCondition),
+            e.evaporationMm, e.waterTempC,
+            csvEscape(e.remarks),
+            csvEscape(e.customFieldsJson)
+        ).joinToString(",")
+    }
+    return header + rows
+}
+
+internal data class PsychroDisplay(
+    val dewPoint: String,
+    val rh: String,
+    val vapourPressure: String
+)
+
+internal suspend fun computePsychroDisplay(dbStr: String, wbStr: String): PsychroDisplay {
+    val db = dbStr.trim().toDoubleOrNull()
+    val wb = wbStr.trim().toDoubleOrNull()
+    if (db == null || wb == null || wb > db) {
+        return PsychroDisplay("", "", "")
+    }
+    MeteorologicalCalculator800.awaitLoaded()
+    val res = MeteorologicalCalculator800.calculatePsychrometrics(db, wb)
+    return PsychroDisplay(
+        dewPoint = res.dewPoint?.let { String.format(Locale.US, "%.1f", it) } ?: "",
+        rh = res.rh?.let { it.roundToInt().toString() } ?: "",
+        vapourPressure = res.vp?.let { String.format(Locale.US, "%.2f", it) } ?: ""
+    )
+}
+
+internal suspend fun computeMslpDisplay(dbStr: String, slpStr: String): String {
+    val db = dbStr.trim().toDoubleOrNull()
+    val s = slpStr.trim().toDoubleOrNull()
+    if (db == null || s == null) return ""
+    MeteorologicalCalculator800.awaitLoaded()
+    val mslpVal = MeteorologicalCalculator800.calculateMslp(db, s)
+    return mslpVal?.let { String.format(Locale.US, "%.1f", it) } ?: ""
+}
+
 enum class CustomFieldType {
     DECIMAL,
     INTEGER,
@@ -285,6 +342,7 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     val isScreenLocked = mutableStateOf(false)
 
     fun lockScreen() {
+        showSideNotepad.value = false
         isScreenLocked.value = true
     }
 
@@ -807,35 +865,29 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
             val list = records.value
             if (list.isEmpty()) return@launch
 
-            val header = "ID,Date_UTC,Hour_UTC,DryBulb_C,WetBulb_C,DewPoint_C,RH_Pct,VapourPressure,WindSpeed_kt,WindDir,TotalCloud,Visibility,LowCloudType,MedCloudType,HighCloudType,LowCloudOkta,MedCloudOkta,HighCloudOkta,SLP_hPa,PastSLP_hPa,PressureDiff,MSLP_hPa,MaxTemp_C,MaxTempSet_C,MinTemp_C,MinTempSet_C,Rain_mm,GroundCondition,Evaporation_mm,WaterTemp_C,Remarks,CustomFields\n"
-            val rows = list.joinToString("\n") { e ->
-                listOf(
-                    e.id, e.dateUtc, e.synopticHourUtc, e.dryBulbC, e.wetBulbC, e.dewPointC,
-                    e.relativeHumidityPct, e.vapourPressure, e.windSpeedKt, "\"${e.windDirectionCode}\"",
-                    e.totalCloudAmount, e.visibilityCode, e.lowCloudType, e.mediumCloudType,
-                    e.highCloudType, e.lowCloudAmount, e.mediumCloudAmount, e.highCloudAmount,
-                    e.slp, e.pastSlp, e.pressureChange, e.mslp, e.maxTempC, e.maxTempAfterSetC,
-                    e.minTempC, e.minTempAfterSetC, e.rainMm, "\"${e.groundCondition}\"",
-                    e.evaporationMm, e.waterTempC,
-                    "\"${e.remarks.replace("\"", "\"\"")}\"",
-                    "\"${e.customFieldsJson.replace("\"", "\"\"")}\""
-                ).joinToString(",")
-            }
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val csvContent = buildCsvExport(list)
+                    File(context.cacheDir, "synoptic_logbook_export.csv").apply {
+                        writeText(csvContent)
+                    }
+                }
 
-            val file = File(context.cacheDir, "synoptic_logbook_export.csv")
-            file.writeText(header + rows)
-
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/csv"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Synoptic Logbook Data Export")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/csv"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Synoptic Logbook Data Export")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(shareIntent, "Export Synoptic Observations").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                saveStatus.value = "Export failed"
             }
-            val chooser = Intent.createChooser(shareIntent, "Export Synoptic Observations").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(chooser)
         }
     }
 
@@ -846,13 +898,15 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
      * and resets the UI to a blank "NEW" sheet. Safe: guarded by a confirm dialog.
      */
     fun deleteCurrentRecord() {
-        val id = editingId.value ?: return
         viewModelScope.launch {
-            dao.deleteById(id)
-            showDeleteConfirm.value = false
-            viewIndex.value = null
-            clearSheet()
-            saveStatus.value = null
+            saveMutex.withLock {
+                val id = editingId.value ?: return@withLock
+                dao.deleteById(id)
+                showDeleteConfirm.value = false
+                viewIndex.value = null
+                clearSheet()
+                saveStatus.value = null
+            }
         }
     }
 
@@ -939,22 +993,10 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
                 .collectLatest { (dbStr, wbStr, loaded) ->
                     if (shouldSkipLoadedAutoCalc(dbStr, wbStr, loaded)) return@collectLatest
                     loadedPsychroInputs.value = null
-                    val db = dbStr.trim().toDoubleOrNull()
-                    val wb = wbStr.trim().toDoubleOrNull()
-                    if (db != null && wb != null && wb <= db) {
-                        if (MeteorologicalCalculator800.isLoaded) {
-                            val res = MeteorologicalCalculator800.calculatePsychrometrics(db, wb)
-                            if (res.dewPoint != null) {
-                                dewPoint.value = String.format(Locale.US, "%.1f", res.dewPoint)
-                            }
-                            if (res.rh != null) {
-                                rh.value = res.rh.roundToInt().toString()
-                            }
-                            if (res.vp != null) {
-                                vapourPressure.value = String.format(Locale.US, "%.2f", res.vp)
-                            }
-                        }
-                    }
+                    val display = computePsychroDisplay(dbStr, wbStr)
+                    dewPoint.value = display.dewPoint
+                    rh.value = display.rh
+                    vapourPressure.value = display.vapourPressure
                 }
         }
 
@@ -964,16 +1006,7 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
                 .collectLatest { (dbStr, slpStr, loaded) ->
                     if (shouldSkipLoadedAutoCalc(dbStr, slpStr, loaded)) return@collectLatest
                     loadedBaroInputs.value = null
-                    val db = dbStr.trim().toDoubleOrNull()
-                    val s = slpStr.trim().toDoubleOrNull()
-                    if (db != null && s != null) {
-                        if (MeteorologicalCalculator800.isLoaded) {
-                            val mslpVal = MeteorologicalCalculator800.calculateMslp(db, s)
-                            if (mslpVal != null) {
-                                mslp.value = String.format(Locale.US, "%.1f", mslpVal)
-                            }
-                        }
-                    }
+                    mslp.value = computeMslpDisplay(dbStr, slpStr)
                 }
         }
 
@@ -989,19 +1022,17 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        // Clock ticker: while the hour is AUTO, keep nowMillis fresh and
+        // Clock ticker: while the hour and date are AUTO, keep nowMillis fresh and
         // smoothly transition synoptic slots if the 90-minute window rolls over.
         viewModelScope.launch {
             while (true) {
                 delay(30_000)
-                if (manualHour.value == null) {
+                if (shouldAutoSyncClock(manualHour.value, manualDate.value, viewIndex.value)) {
                     nowMillis.value = System.currentTimeMillis()
-                    if (viewIndex.value == null) {
-                        val newHour = autoHour
-                        val newDate = observationDateUtc(nowMillis.value)
-                        if (newHour != activeSlotHour.value || newDate != activeSlotDate.value) {
-                            switchToSlot(newDate, newHour)
-                        }
+                    val newHour = autoHour
+                    val newDate = observationDateUtc(nowMillis.value)
+                    if (newHour != activeSlotHour.value || newDate != activeSlotDate.value) {
+                        switchToSlot(newDate, newHour)
                     }
                 }
             }
@@ -1036,8 +1067,8 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
      * and transitions synoptic windows if time crossed into a new slot while minimized.
      */
     fun onResume() {
-        nowMillis.value = System.currentTimeMillis()
-        if (isAuto && viewIndex.value == null) {
+        if (shouldAutoSyncClock(manualHour.value, manualDate.value, viewIndex.value)) {
+            nowMillis.value = System.currentTimeMillis()
             val newHour = autoHour
             val newDate = observationDateUtc(nowMillis.value)
             if (newHour != activeSlotHour.value || newDate != activeSlotDate.value) {

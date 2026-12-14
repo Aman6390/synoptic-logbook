@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -117,71 +118,120 @@ object UpdateManager {
     }
 
     /**
-     * Downloads the APK file to the app's cache directory, calling [onProgress] (0.0 to 1.0).
-     * Returns the downloaded [File] upon completion.
+     * Downloads the APK file to the app's cache directory, calling [onProgress] (0.0 to 1.0)
+     * on the main thread. Returns the downloaded [File] upon completion.
      */
     suspend fun downloadApk(
         context: Context,
         apkUrl: String,
         fileName: String,
         onProgress: (Float) -> Unit
+    ): File? {
+        val updatesDir = File(context.cacheDir, "updates")
+        return downloadApkToDir(
+            updatesDir = updatesDir,
+            apkUrl = apkUrl,
+            fileName = fileName,
+            progressDispatcher = Dispatchers.Main.immediate,
+            onProgress = onProgress
+        )
+    }
+
+    internal suspend fun downloadApkToDir(
+        updatesDir: File,
+        apkUrl: String,
+        fileName: String,
+        progressDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+        openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+        onProgress: (Float) -> Unit
     ): File? = withContext(Dispatchers.IO) {
-        var connection: HttpURLConnection? = null
+        var activeConn: HttpURLConnection? = null
+        val tmpFile = File(updatesDir, "$fileName.tmp")
         try {
-            val updatesDir = File(context.cacheDir, "updates")
             if (!updatesDir.exists()) updatesDir.mkdirs()
 
             val apkFile = File(updatesDir, fileName)
-
-            val url = URL(apkUrl)
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "SynopticPad-App")
-            }
+            var currentUrl = URL(apkUrl)
+            var redirects = 0
 
             // GitHub releases redirect from github.com to github-production-release-asset-*.s3.amazonaws.com
-            val responseCode = connection.responseCode
-            val finalConnection = if (responseCode == HttpURLConnection.HTTP_MOVED_TEMP ||
-                responseCode == HttpURLConnection.HTTP_MOVED_PERM ||
-                responseCode == 307 || responseCode == 308
-            ) {
-                val redirectUrl = connection.getHeaderField("Location")
-                connection.disconnect()
-                (URL(redirectUrl).openConnection() as HttpURLConnection).apply {
+            while (true) {
+                val conn = openConnection(currentUrl).apply {
                     connectTimeout = 15_000
                     readTimeout = 30_000
+                    instanceFollowRedirects = false
                     setRequestProperty("User-Agent", "SynopticPad-App")
                 }
-            } else {
-                connection
+                activeConn = conn
+                val responseCode = conn.responseCode
+                if (responseCode == HttpURLConnection.HTTP_MOVED_TEMP ||
+                    responseCode == HttpURLConnection.HTTP_MOVED_PERM ||
+                    responseCode == 307 ||
+                    responseCode == 308
+                ) {
+                    if (redirects >= 5) return@withContext null
+                    val location = conn.getHeaderField("Location")?.takeIf { it.isNotBlank() }
+                        ?: return@withContext null
+                    currentUrl = URL(currentUrl, location)
+                    conn.disconnect()
+                    redirects++
+                } else {
+                    break
+                }
+            }
+
+            val finalConnection = activeConn ?: return@withContext null
+            if (finalConnection.responseCode != HttpURLConnection.HTTP_OK) {
+                return@withContext null
             }
 
             val totalBytes = finalConnection.contentLengthLong
+            var totalRead = 0L
+            var lastReportedProgress = -1f
             finalConnection.inputStream.use { input ->
-                FileOutputStream(apkFile).use { output ->
+                FileOutputStream(tmpFile).use { output ->
                     val buffer = ByteArray(8 * 1024)
                     var bytesRead: Int
-                    var totalRead = 0L
 
                     while (input.read(buffer).also { bytesRead = it } != -1) {
                         output.write(buffer, 0, bytesRead)
                         totalRead += bytesRead
                         if (totalBytes > 0) {
                             val progress = (totalRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                            onProgress(progress)
+                            if (lastReportedProgress < 0f ||
+                                progress - lastReportedProgress >= 0.02f ||
+                                (progress >= 1f && lastReportedProgress < 1f)
+                            ) {
+                                lastReportedProgress = progress
+                                withContext(progressDispatcher) {
+                                    onProgress(progress)
+                                }
+                            }
                         }
                     }
                     output.flush()
                 }
             }
+
+            if (totalBytes > 0 && totalRead != totalBytes) {
+                tmpFile.delete()
+                return@withContext null
+            }
+
+            if (!tmpFile.renameTo(apkFile)) {
+                if (apkFile.exists()) apkFile.delete()
+                if (!tmpFile.renameTo(apkFile)) {
+                    tmpFile.delete()
+                    return@withContext null
+                }
+            }
             apkFile
         } catch (e: Exception) {
+            tmpFile.delete()
             e.printStackTrace()
             null
         } finally {
-            connection?.disconnect()
+            activeConn?.disconnect()
         }
     }
 
