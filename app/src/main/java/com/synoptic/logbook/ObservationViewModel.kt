@@ -154,6 +154,33 @@ fun removeOptionItem(list: List<String>, index: Int): List<String> {
     return list.toMutableList().apply { removeAt(index) }
 }
 
+enum class OktaThumbDock(val label: String) {
+    LEFT("Left"),
+    CENTER("Center"),
+    RIGHT("Right")
+}
+
+/** Splits editable okta options into 3-column matrix rows plus a dedicated '/' (Obscured) flag. */
+fun splitOktaMatrixOptions(options: List<String>): Pair<List<List<String>>, Boolean> {
+    val hasSlash = options.any { it == "/" }
+    val gridRows = options.filter { it != "/" }.chunked(3)
+    return gridRows to hasSlash
+}
+
+/** Short meteorological label under standard WMO 0..8 okta numerals. */
+fun oktaSkyMeaning(code: String): String = when (code) {
+    "0" -> "Clear"
+    "1" -> "1/8"
+    "2" -> "2/8"
+    "3" -> "3/8"
+    "4" -> "Half"
+    "5" -> "5/8"
+    "6" -> "6/8"
+    "7" -> "7/8"
+    "8" -> "Overcast"
+    else -> ""
+}
+
 /**
  * Rounds the current UTC time to the NEAREST 3-hourly synoptic hour,
  * e.g. 11:03 -> "1200", 08:50 -> "0900", 23:45 -> next day's "0000".
@@ -264,6 +291,7 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     val windDirectionOptions = mutableStateOf(WIND_DIRECTIONS)
     val oktaOptions = mutableStateOf(OKTA_OPTIONS)
     val quickTagOptions = mutableStateOf(DEFAULT_QUICK_TAGS)
+    val oktaThumbDock = mutableStateOf(OktaThumbDock.CENTER)
 
     val hasAttachedNotes: Boolean
         get() = remarks.value.isNotBlank() || customFieldValues.values.any { it.isNotBlank() }
@@ -552,6 +580,16 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().remove(category.prefKey).apply()
     }
 
+    private fun loadOktaThumbDock(): OktaThumbDock {
+        val raw = prefs.getString("okta_thumb_dock", null) ?: return OktaThumbDock.CENTER
+        return try { OktaThumbDock.valueOf(raw) } catch (_: IllegalArgumentException) { OktaThumbDock.CENTER }
+    }
+
+    fun setOktaThumbDock(dock: OktaThumbDock) {
+        oktaThumbDock.value = dock
+        prefs.edit().putString("okta_thumb_dock", dock.name).apply()
+    }
+
     fun serializeCustomFieldsJson(): String {
         if (customFieldValues.isEmpty()) return ""
         val obj = JSONObject()
@@ -834,6 +872,7 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
         windDirectionOptions.value = loadEditableOptions(EditableOptionCategory.WIND_DIR)
         oktaOptions.value = loadEditableOptions(EditableOptionCategory.OKTA)
         quickTagOptions.value = loadEditableOptions(EditableOptionCategory.NOTE_TAGS)
+        oktaThumbDock.value = loadOktaThumbDock()
 
         // Aggressive update check on app launch
         checkForUpdates(isManual = false)

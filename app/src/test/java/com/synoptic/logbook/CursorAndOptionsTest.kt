@@ -58,4 +58,19 @@ class CursorAndOptionsTest {
         val removed = removeOptionItem(renamed, 0)
         assertEquals(added.size - 1, removed.size)
     }
+
+    @Test
+    fun testOktaMatrixSplitsThreeByThreeAndSlash() {
+        val (rows, hasSlash) = splitOktaMatrixOptions(OKTA_OPTIONS)
+        assertEquals(true, hasSlash)
+        assertEquals(listOf(listOf("0", "1", "2"), listOf("3", "4", "5"), listOf("6", "7", "8")), rows)
+        assertEquals("Clear", oktaSkyMeaning("0"))
+        assertEquals("Overcast", oktaSkyMeaning("8"))
+
+        // Custom okta list without '/'
+        val (customRows, noSlash) = splitOktaMatrixOptions(listOf("0", "2", "4", "TR"))
+        assertEquals(false, noSlash)
+        assertEquals(listOf(listOf("0", "2", "4"), listOf("TR")), customRows)
+        assertEquals("", oktaSkyMeaning("TR"))
+    }
 }

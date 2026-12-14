@@ -18,7 +18,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -106,6 +108,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -1052,6 +1055,78 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
             onClose = { vm.showSideNotepad.value = false }
         )
     }
+
+    // Unified Ambidextrous Matrix Picker for all 4 Cloud Amount fields
+    val activeOktaPicker = when {
+        showTotalOktaPicker.value -> OktaPickerTarget(
+            title = "Total cloud amount (oktas)",
+            selected = totalCloud.value,
+            onSelect = {
+                totalCloud.value = it
+                showTotalOktaPicker.value = false
+                advance(FKey.TOTAL_CLOUD)
+            },
+            onDismiss = { showTotalOktaPicker.value = false }
+        )
+        showLowOktaPicker.value -> OktaPickerTarget(
+            title = "Low cloud amount (oktas)",
+            selected = lowCloudAmount.value,
+            onSelect = {
+                lowCloudAmount.value = it
+                showLowOktaPicker.value = false
+                advance(FKey.LOW_OKTA)
+            },
+            onDismiss = { showLowOktaPicker.value = false }
+        )
+        showMedOktaPicker.value -> OktaPickerTarget(
+            title = "Medium cloud amount (oktas)",
+            selected = mediumCloudAmount.value,
+            onSelect = {
+                mediumCloudAmount.value = it
+                showMedOktaPicker.value = false
+                advance(FKey.MED_OKTA)
+            },
+            onDismiss = { showMedOktaPicker.value = false }
+        )
+        showHighOktaPicker.value -> OktaPickerTarget(
+            title = "High cloud amount (oktas)",
+            selected = highCloudAmount.value,
+            onSelect = {
+                highCloudAmount.value = it
+                showHighOktaPicker.value = false
+                advance(FKey.HIGH_OKTA)
+            },
+            onDismiss = { showHighOktaPicker.value = false }
+        )
+        else -> null
+    }
+
+    BackHandler(enabled = activeOktaPicker != null) {
+        activeOktaPicker?.onDismiss?.invoke()
+    }
+
+    AnimatedVisibility(
+        visible = activeOktaPicker != null,
+        enter = fadeIn(tween(160)),
+        exit = fadeOut(tween(140))
+    ) {
+        activeOktaPicker?.let { target ->
+            CloudOktaMatrixSheet(
+                title = target.title,
+                options = vm.oktaOptions.value,
+                selected = target.selected,
+                thumbDock = vm.oktaThumbDock.value,
+                isGlassDark = isGlassDark,
+                onSelectDock = { vm.setOktaThumbDock(it) },
+                onSelect = target.onSelect,
+                onEditOptions = {
+                    vm.editingOptionCategory.value = EditableOptionCategory.OKTA
+                    vm.showOptionsEditorDialog.value = true
+                },
+                onDismiss = target.onDismiss
+            )
+        }
+    }
 }
 }
 
@@ -1131,74 +1206,6 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                 vm.showOptionsEditorDialog.value = true
             },
             onDismiss = { showGroundPicker.value = false }
-        )
-    }
-    if (showTotalOktaPicker.value) {
-        SelectionDialog(
-            title = "Total cloud amount (oktas)",
-            options = vm.oktaOptions.value,
-            selected = totalCloud.value,
-            onSelect = {
-                totalCloud.value = it
-                showTotalOktaPicker.value = false
-                advance(FKey.TOTAL_CLOUD)
-            },
-            onEditOptions = {
-                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
-                vm.showOptionsEditorDialog.value = true
-            },
-            onDismiss = { showTotalOktaPicker.value = false }
-        )
-    }
-    if (showLowOktaPicker.value) {
-        SelectionDialog(
-            title = "Low cloud amount (oktas)",
-            options = vm.oktaOptions.value,
-            selected = lowCloudAmount.value,
-            onSelect = {
-                lowCloudAmount.value = it
-                showLowOktaPicker.value = false
-                advance(FKey.LOW_OKTA) // continue the focus chain after picking
-            },
-            onEditOptions = {
-                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
-                vm.showOptionsEditorDialog.value = true
-            },
-            onDismiss = { showLowOktaPicker.value = false }
-        )
-    }
-    if (showMedOktaPicker.value) {
-        SelectionDialog(
-            title = "Medium cloud amount (oktas)",
-            options = vm.oktaOptions.value,
-            selected = mediumCloudAmount.value,
-            onSelect = {
-                mediumCloudAmount.value = it
-                showMedOktaPicker.value = false
-                advance(FKey.MED_OKTA)
-            },
-            onEditOptions = {
-                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
-                vm.showOptionsEditorDialog.value = true
-            },
-            onDismiss = { showMedOktaPicker.value = false }
-        )
-    }
-    if (showHighOktaPicker.value) {
-        SelectionDialog(
-            title = "High cloud amount (oktas)",
-            options = vm.oktaOptions.value,
-            selected = highCloudAmount.value,
-            onSelect = {
-                highCloudAmount.value = it
-                showHighOktaPicker.value = false
-                advance(FKey.HIGH_OKTA)
-            },
-            onEditOptions = {
-                vm.editingOptionCategory.value = EditableOptionCategory.OKTA
-                vm.showOptionsEditorDialog.value = true
-            },
-            onDismiss = { showHighOktaPicker.value = false }
         )
     }
 }
@@ -1676,6 +1683,331 @@ private fun SelectionDialog(
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
+}
+
+private data class OktaPickerTarget(
+    val title: String,
+    val selected: String,
+    val onSelect: (String) -> Unit,
+    val onDismiss: () -> Unit
+)
+
+@Composable
+private fun CloudOktaMatrixSheet(
+    title: String,
+    options: List<String>,
+    selected: String,
+    thumbDock: OktaThumbDock,
+    isGlassDark: Boolean,
+    onSelectDock: (OktaThumbDock) -> Unit,
+    onSelect: (String) -> Unit,
+    onEditOptions: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val (gridRows, hasSlash) = remember(options) { splitOktaMatrixOptions(options) }
+
+    val targetBias = when (thumbDock) {
+        OktaThumbDock.LEFT -> -1f
+        OktaThumbDock.CENTER -> 0f
+        OktaThumbDock.RIGHT -> 1f
+    }
+    val animatedBias by animateFloatAsState(
+        targetValue = targetBias,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f),
+        label = "oktaDockBias"
+    )
+    val animatedWidthFraction by animateFloatAsState(
+        targetValue = if (thumbDock == OktaThumbDock.CENTER) 1f else 0.78f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 400f),
+        label = "oktaDockWidth"
+    )
+
+    val sheetBg = if (isGlassDark) Color(0xFF0C131D) else MaterialTheme.colorScheme.surface
+    val tileBg = if (isGlassDark) Color(0xFF15202E) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    val tileBorder = if (isGlassDark) Color(0xFF24354B) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Dimmed backdrop scrim
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.62f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+        )
+
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                ),
+            shape = RoundedCornerShape(24.dp),
+            color = sheetBg,
+            border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.45f)),
+            shadowElevation = 18.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                // Drag handle
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .background(
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                            RoundedCornerShape(99.dp)
+                        )
+                )
+                Spacer(Modifier.height(10.dp))
+
+                // Header + Edit button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            "Remembers your preferred thumb side",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .clickable { onEditOptions() },
+                        color = GlassHudCyan.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, GlassHudCyan.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = "Edit okta options",
+                                tint = GlassHudCyan,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                "Edit",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = GlassHudCyan
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Ambidextrous L / Center / R Thumb Reach Selector
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isGlassDark) Color(0xFF090E16) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, tileBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "THUMB REACH",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OktaThumbDock.values().forEach { mode ->
+                                val isSel = mode == thumbDock
+                                Surface(
+                                    modifier = Modifier.clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectDock(mode)
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isSel) GlassHudCyan.copy(alpha = 0.2f) else tileBg,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSel) GlassHudCyan else tileBorder
+                                    )
+                                ) {
+                                    Text(
+                                        mode.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isSel) GlassHudCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Thumb-docked Matrix Container
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .align(BiasAlignment(animatedBias, 0f))
+                            .fillMaxWidth(animatedWidthFraction),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        gridRows.forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowItems.forEach { opt ->
+                                    val isSel = opt == selected
+                                    val sub = oktaSkyMeaning(opt)
+                                    val tileInteraction = remember { MutableInteractionSource() }
+                                    val pressed by tileInteraction.collectIsPressedAsState()
+                                    val tileScale by animateFloatAsState(
+                                        targetValue = if (pressed) 0.93f else 1f,
+                                        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+                                        label = "oktaTileScale"
+                                    )
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(if (thumbDock == OktaThumbDock.CENTER) 58.dp else 52.dp)
+                                            .graphicsLayer {
+                                                scaleX = tileScale
+                                                scaleY = tileScale
+                                            }
+                                            .clickable(
+                                                interactionSource = tileInteraction,
+                                                indication = null
+                                            ) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelect(opt)
+                                            },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isSel) GlassHudCyan.copy(alpha = 0.2f) else tileBg,
+                                        border = BorderStroke(
+                                            if (isSel) 1.5.dp else 1.dp,
+                                            if (isSel) GlassHudCyan else tileBorder
+                                        )
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Text(
+                                                text = opt,
+                                                style = MaterialTheme.typography.titleLarge.copy(
+                                                    fontSize = if (opt.length <= 2) 20.sp else 13.sp,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                ),
+                                                color = if (isSel) GlassHudCyan else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1
+                                            )
+                                            if (sub.isNotEmpty()) {
+                                                Text(
+                                                    text = if (isSel) "$sub ✓" else sub,
+                                                    style = TextStyle(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                                    color = if (isSel) GlassHudCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                repeat(3 - rowItems.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+
+                        // Bottom Row: '/' Obscured (2 cols) + Close (1 col)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (hasSlash) {
+                                val isSlashSel = selected == "/"
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(2f)
+                                        .height(48.dp)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelect("/")
+                                        },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSlashSel) GlassHudCyan.copy(alpha = 0.2f) else GlassHudAmber.copy(alpha = 0.1f),
+                                    border = BorderStroke(
+                                        if (isSlashSel) 1.5.dp else 1.dp,
+                                        if (isSlashSel) GlassHudCyan else GlassHudAmber.copy(alpha = 0.45f)
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize(),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "/",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = if (isSlashSel) GlassHudCyan else GlassHudAmber
+                                        )
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(
+                                            if (isSlashSel) "Obscured ✓" else "Sky Obscured",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isSlashSel) GlassHudCyan else GlassHudAmber
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clickable { onDismiss() },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isGlassDark) Color.White.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                border = BorderStroke(1.dp, tileBorder)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "Close",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
