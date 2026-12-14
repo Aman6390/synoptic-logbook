@@ -3,9 +3,12 @@ package com.synoptic.logbook
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.content.FileProvider
 import java.io.File
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -22,14 +25,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
+
+private val REGEX_CUSTOM_ID_SANITIZE = Regex("[^a-z0-9_]")
 
 // ---------------------------------------------------------------------------
 // Shared constants + pure helpers
@@ -321,6 +324,30 @@ internal fun shouldAutoSyncClock(
     viewIndex: Int?
 ): Boolean = manualHour == null && manualDate == null && viewIndex == null
 
+internal fun resolveAlignedViewIndex(
+    records: List<WeatherObservationEntity>,
+    editingId: Long?,
+    currentViewIndex: Int?,
+    manualHour: String?,
+    manualDate: String?
+): Int? {
+    if (editingId == null || currentViewIndex == null) return currentViewIndex
+    if (manualHour == null && manualDate == null) return currentViewIndex
+    return resolveIndexById(records, editingId) ?: currentViewIndex
+}
+
+internal enum class PendingInstallAction { NONE, CLEAR_ONLY, LAUNCH_AND_CLEAR }
+
+internal fun resolvePendingInstallAction(
+    hasPendingApk: Boolean,
+    apkExists: Boolean,
+    canInstallPackages: Boolean
+): PendingInstallAction {
+    if (!hasPendingApk) return PendingInstallAction.NONE
+    if (!apkExists) return PendingInstallAction.CLEAR_ONLY
+    return if (canInstallPackages) PendingInstallAction.LAUNCH_AND_CLEAR else PendingInstallAction.NONE
+}
+
 internal fun csvEscape(s: String): String = "\"${s.replace("\"", "\"\"")}\""
 
 internal fun buildCsvExport(list: List<WeatherObservationEntity>): String {
@@ -422,8 +449,9 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     val quickTagOptions = mutableStateOf(DEFAULT_QUICK_TAGS)
     val oktaThumbDock = mutableStateOf(OktaThumbDock.CENTER)
 
-    val hasAttachedNotes: Boolean
-        get() = remarks.value.isNotBlank() || customFieldValues.values.any { it.isNotBlank() }
+    val hasAttachedNotes: Boolean by derivedStateOf {
+        remarks.value.isNotBlank() || customFieldValues.values.any { it.isNotBlank() }
+    }
 
     // ---------- Top capsule: synoptic hour & date ----------
     val manualHour = mutableStateOf<String?>(null)
@@ -471,6 +499,15 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     val evaporation = mutableStateOf("")
     val waterTemp = mutableStateOf("")
 
+    private val allSheetFields: Array<MutableState<String>> = arrayOf(
+        dryBulb, wetBulb, dewPoint, rh, vapourPressure,
+        windSpeed, windDirection, totalCloud, visibility,
+        lowCloudType, mediumCloudType, highCloudType,
+        lowCloudAmount, mediumCloudAmount, highCloudAmount,
+        slp, pastSlp, mslp, maxTemp, maxTempAfterSet,
+        minTemp, minTempAfterSet, rain, ground, evaporation, waterTemp
+    )
+
     val showWindPicker = mutableStateOf(false)
     val showGroundPicker = mutableStateOf(false)
     val showLowOktaPicker = mutableStateOf(false)
@@ -503,36 +540,43 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     private val saveMutex = Mutex()
 
     fun hasAnyData(): Boolean {
-        val fields = listOf(
-            dryBulb, wetBulb, dewPoint, rh, vapourPressure,
-            windSpeed, windDirection, totalCloud, visibility,
-            lowCloudType, mediumCloudType, highCloudType,
-            lowCloudAmount, mediumCloudAmount, highCloudAmount,
-            slp, pastSlp, mslp, maxTemp, maxTempAfterSet,
-            minTemp, minTempAfterSet, rain, ground, evaporation, waterTemp
-        )
-        return fields.any { it.value.isNotBlank() } || remarks.value.isNotBlank() || customFieldValues.values.any { it.isNotBlank() }
+        for (i in allSheetFields.indices) {
+            if (allSheetFields[i].value.isNotBlank()) return true
+        }
+        if (remarks.value.isNotBlank()) return true
+        for (v in customFieldValues.values) {
+            if (v.isNotBlank()) return true
+        }
+        return false
     }
 
     fun currentSignature(date: String = selectedDate, hour: String = selectedHour): String {
-        val fields = listOf(
-            dryBulb, wetBulb, dewPoint, rh, vapourPressure,
-            windSpeed, windDirection, totalCloud, visibility,
-            lowCloudType, mediumCloudType, highCloudType,
-            lowCloudAmount, mediumCloudAmount, highCloudAmount,
-            slp, pastSlp, mslp, maxTemp, maxTempAfterSet,
-            minTemp, minTempAfterSet, rain, ground, evaporation, waterTemp
-        )
-        val cfPairs = customFieldValues.entries.sortedBy { it.key }.joinToString(";") { "${it.key}=${it.value}" }
-        return fields.joinToString("\u0000") { it.value } + "\u0000" + hour + "\u0000" + date + "\u0000" + remarks.value + "\u0000" + cfPairs
+        val sb = StringBuilder(192)
+        for (i in allSheetFields.indices) {
+            if (i > 0) sb.append('\u0000')
+            sb.append(allSheetFields[i].value)
+        }
+        sb.append('\u0000').append(hour)
+            .append('\u0000').append(date)
+            .append('\u0000').append(remarks.value)
+            .append('\u0000')
+        if (customFieldValues.isNotEmpty()) {
+            val sorted = customFieldValues.entries.sortedBy { it.key }
+            for (i in sorted.indices) {
+                if (i > 0) sb.append(';')
+                val entry = sorted[i]
+                sb.append(entry.key).append('=').append(entry.value)
+            }
+        }
+        return sb.toString()
     }
 
     // Main synoptic hours: the only slots where max/min temps and
     // evaporation/water readings are taken (Sections 3 & 5).
-    val isMainSynoptic: Boolean get() = selectedHour == "0300" || selectedHour == "1200"
+    val isMainSynoptic: Boolean by derivedStateOf { selectedHour == "0300" || selectedHour == "1200" }
 
     /** The ONLY auto box: slp - pastSlp. */
-    val pressureChange: String get() = formatDifference(slp.value, pastSlp.value)
+    val pressureChange: String by derivedStateOf { formatDifference(slp.value, pastSlp.value) }
 
     val viewing: WeatherObservationEntity?
         get() = viewIndex.value?.let { records.value.getOrNull(it) }
@@ -597,7 +641,7 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     fun addCustomFieldTemplate(label: String, type: CustomFieldType, unit: String) {
         val trimmedLabel = label.trim()
         if (trimmedLabel.isBlank()) return
-        val id = "cf_" + System.currentTimeMillis() + "_" + trimmedLabel.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9_]"), "_")
+        val id = "cf_" + System.currentTimeMillis() + "_" + trimmedLabel.lowercase(Locale.ROOT).replace(REGEX_CUSTOM_ID_SANITIZE, "_")
         val newTemplate = CustomFieldTemplate(id = id, label = trimmedLabel, type = type, unit = unit.trim())
         saveCustomFieldTemplates(customFieldTemplates.value + newTemplate)
     }
@@ -782,101 +826,93 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
 
     // Physical Sanity Checks
     // 1. Wet Bulb <= Dry Bulb
-    val isWbExceedsDb: Boolean
-        get() {
-            val db = dryBulb.value.trim().toDoubleOrNull() ?: return false
-            val wb = wetBulb.value.trim().toDoubleOrNull() ?: return false
-            return wb > db
-        }
+    val isWbExceedsDb: Boolean by derivedStateOf {
+        val db = dryBulb.value.trim().toDoubleOrNull() ?: return@derivedStateOf false
+        val wb = wetBulb.value.trim().toDoubleOrNull() ?: return@derivedStateOf false
+        wb > db
+    }
 
     // 2. Max Temp >= Dry Bulb (main synoptic hours 0300/1200 UTC only)
-    val isMaxLessThanDb: Boolean
-        get() = isMaxLessThanDbForHour(
+    val isMaxLessThanDb: Boolean by derivedStateOf {
+        isMaxLessThanDbForHour(
             max = maxTemp.value.trim().toDoubleOrNull(),
             db = dryBulb.value.trim().toDoubleOrNull(),
             isMainSynoptic = isMainSynoptic
         )
+    }
 
     // 3. Max Temp > Min Temp (main synoptic hours 0300/1200 UTC only)
-    val isMaxLessOrEqualToMin: Boolean
-        get() = isMaxLessOrEqualToMinForHour(
+    val isMaxLessOrEqualToMin: Boolean by derivedStateOf {
+        isMaxLessOrEqualToMinForHour(
             max = maxTemp.value.trim().toDoubleOrNull(),
             min = minTemp.value.trim().toDoubleOrNull(),
             isMainSynoptic = isMainSynoptic
         )
+    }
 
     // Field error indicators (subtle red outline, no layout changes)
-    val dryBulbError: Boolean
-        get() {
-            val v = dryBulb.value.trim().toDoubleOrNull() ?: return false
-            val lim = validationLimits.value
-            if (lim.enabled && (v < lim.dbMin || v > lim.dbMax)) return true
-            if (isWbExceedsDb) return true
-            if (isMaxLessThanDb) return true
-            return false
-        }
+    val dryBulbError: Boolean by derivedStateOf {
+        val v = dryBulb.value.trim().toDoubleOrNull() ?: return@derivedStateOf false
+        val lim = validationLimits.value
+        if (lim.enabled && (v < lim.dbMin || v > lim.dbMax)) return@derivedStateOf true
+        if (isWbExceedsDb) return@derivedStateOf true
+        if (isMaxLessThanDb) return@derivedStateOf true
+        false
+    }
 
-    val wetBulbError: Boolean
-        get() {
-            val v = wetBulb.value.trim().toDoubleOrNull() ?: return false
-            val lim = validationLimits.value
-            if (lim.enabled && (v < lim.wbMin || v > lim.wbMax)) return true
-            if (isWbExceedsDb) return true
-            return false
-        }
+    val wetBulbError: Boolean by derivedStateOf {
+        val v = wetBulb.value.trim().toDoubleOrNull() ?: return@derivedStateOf false
+        val lim = validationLimits.value
+        if (lim.enabled && (v < lim.wbMin || v > lim.wbMax)) return@derivedStateOf true
+        if (isWbExceedsDb) return@derivedStateOf true
+        false
+    }
 
-    val maxTempError: Boolean
-        get() {
-            val v = maxTemp.value.trim().toDoubleOrNull() ?: return false
-            val lim = validationLimits.value
-            if (lim.enabled && (v < lim.dbMin || v > lim.dbMax)) return true
-            if (isMaxLessThanDb) return true
-            if (isMaxLessOrEqualToMin) return true
-            return false
-        }
+    val maxTempError: Boolean by derivedStateOf {
+        val v = maxTemp.value.trim().toDoubleOrNull() ?: return@derivedStateOf false
+        val lim = validationLimits.value
+        if (lim.enabled && (v < lim.dbMin || v > lim.dbMax)) return@derivedStateOf true
+        if (isMaxLessThanDb) return@derivedStateOf true
+        if (isMaxLessOrEqualToMin) return@derivedStateOf true
+        false
+    }
 
-    val minTempError: Boolean
-        get() {
-            val v = minTemp.value.trim().toDoubleOrNull() ?: return false
-            val lim = validationLimits.value
-            if (lim.enabled && (v < lim.dbMin || v > lim.dbMax)) return true
-            if (isMaxLessOrEqualToMin) return true
-            return false
-        }
+    val minTempError: Boolean by derivedStateOf {
+        val v = minTemp.value.trim().toDoubleOrNull() ?: return@derivedStateOf false
+        val lim = validationLimits.value
+        if (lim.enabled && (v < lim.dbMin || v > lim.dbMax)) return@derivedStateOf true
+        if (isMaxLessOrEqualToMin) return@derivedStateOf true
+        false
+    }
 
-    val maxTempSetError: Boolean
-        get() {
-            val v = maxTempAfterSet.value.trim().toDoubleOrNull() ?: return false
-            val lim = validationLimits.value
-            return lim.enabled && (v < lim.dbMin || v > lim.dbMax)
-        }
+    val maxTempSetError: Boolean by derivedStateOf {
+        val v = maxTempAfterSet.value.trim().toDoubleOrNull() ?: return@derivedStateOf false
+        val lim = validationLimits.value
+        lim.enabled && (v < lim.dbMin || v > lim.dbMax)
+    }
 
-    val minTempSetError: Boolean
-        get() {
-            val v = minTempAfterSet.value.trim().toDoubleOrNull() ?: return false
-            val lim = validationLimits.value
-            return lim.enabled && (v < lim.dbMin || v > lim.dbMax)
-        }
+    val minTempSetError: Boolean by derivedStateOf {
+        val v = minTempAfterSet.value.trim().toDoubleOrNull() ?: return@derivedStateOf false
+        val lim = validationLimits.value
+        lim.enabled && (v < lim.dbMin || v > lim.dbMax)
+    }
 
-    val slpError: Boolean
-        get() {
-            val v = slp.value.trim().toDoubleOrNull() ?: return false
-            val lim = validationLimits.value
-            return lim.enabled && (v < lim.slpMin || v > lim.slpMax)
-        }
+    val slpError: Boolean by derivedStateOf {
+        val v = slp.value.trim().toDoubleOrNull() ?: return@derivedStateOf false
+        val lim = validationLimits.value
+        lim.enabled && (v < lim.slpMin || v > lim.slpMax)
+    }
 
-    val pastSlpError: Boolean
-        get() {
-            val v = pastSlp.value.trim().toDoubleOrNull() ?: return false
-            val lim = validationLimits.value
-            return lim.enabled && (v < lim.slpMin || v > lim.slpMax)
-        }
+    val pastSlpError: Boolean by derivedStateOf {
+        val v = pastSlp.value.trim().toDoubleOrNull() ?: return@derivedStateOf false
+        val lim = validationLimits.value
+        lim.enabled && (v < lim.slpMin || v > lim.slpMax)
+    }
 
-    val rainError: Boolean
-        get() {
-            val v = rain.value.trim().toDoubleOrNull() ?: return false
-            return isRainOutOfBounds(v, validationLimits.value)
-        }
+    val rainError: Boolean by derivedStateOf {
+        val v = rain.value.trim().toDoubleOrNull() ?: return@derivedStateOf false
+        isRainOutOfBounds(v, validationLimits.value)
+    }
 
     fun setThemeMode(mode: AppThemeMode) {
         if (mode != AppThemeMode.GLASS_HUD) {
@@ -973,6 +1009,7 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     val downloadProgress = mutableStateOf<Float?>(null)
     val showUpdateDialog = mutableStateOf(false)
     val updateStatusMessage = mutableStateOf<String?>(null)
+    internal var pendingApkFile: File? = null
 
     fun checkForUpdates(isManual: Boolean = false) {
         viewModelScope.launch {
@@ -999,6 +1036,8 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     fun startDownloadAndUpdate(context: Context) {
         val info = updateInfo.value ?: return
         viewModelScope.launch {
+            updateStatusMessage.value = null
+            pendingApkFile = null
             downloadProgress.value = 0f
             val apkFile = UpdateManager.downloadApk(
                 context = context,
@@ -1011,7 +1050,15 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
             downloadProgress.value = null
             if (apkFile != null) {
                 showUpdateDialog.value = false
-                UpdateManager.installApk(context, apkFile)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                    pendingApkFile = apkFile
+                }
+                try {
+                    UpdateManager.installApk(context, apkFile)
+                } catch (_: Exception) {
+                    pendingApkFile = null
+                    updateStatusMessage.value = "Failed to launch update installer."
+                }
             } else {
                 updateStatusMessage.value = "Download failed. Please check internet connection."
             }
@@ -1062,12 +1109,15 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
         // Keep viewIndex aligned with editingId if Room emits shifted indices while viewing a record
         viewModelScope.launch {
             records.collect { list ->
-                val eid = editingId.value
-                if (eid != null && viewIndex.value != null) {
-                    val idx = resolveIndexById(list, eid)
-                    if (idx != null && viewIndex.value != idx) {
-                        viewIndex.value = idx
-                    }
+                val aligned = resolveAlignedViewIndex(
+                    records = list,
+                    editingId = editingId.value,
+                    currentViewIndex = viewIndex.value,
+                    manualHour = manualHour.value,
+                    manualDate = manualDate.value
+                )
+                if (aligned != viewIndex.value) {
+                    viewIndex.value = aligned
                 }
             }
         }
@@ -1081,17 +1131,6 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
             val existing = dao.findByDateAndHour(initDate, initHour)
             if (existing != null && canStartupAutoLoad(hasAnyData(), viewIndex.value, editingId.value)) {
                 loadRecord(existing, preserveAuto = true)
-                val immediateIdx = resolveIndexById(records.value, existing.id)
-                if (immediateIdx != null) {
-                    viewIndex.value = immediateIdx
-                } else {
-                    withTimeoutOrNull(5_000) {
-                        records.first { list -> list.any { it.id == existing.id } }
-                    }
-                    if (editingId.value == existing.id && viewIndex.value == null) {
-                        viewIndex.value = resolveIndexById(records.value, existing.id)
-                    }
-                }
             }
         }
 
@@ -1140,6 +1179,23 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
      * and transitions synoptic windows if time crossed into a new slot while minimized.
      */
     fun onResume() {
+        val pending = pendingApkFile
+        if (pending != null) {
+            val app = getApplication<Application>()
+            val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || app.packageManager.canRequestPackageInstalls()
+            when (resolvePendingInstallAction(true, pending.exists(), canInstall)) {
+                PendingInstallAction.CLEAR_ONLY -> pendingApkFile = null
+                PendingInstallAction.LAUNCH_AND_CLEAR -> {
+                    pendingApkFile = null
+                    try {
+                        UpdateManager.installApk(app, pending)
+                    } catch (_: Exception) {
+                        updateStatusMessage.value = "Failed to launch update installer."
+                    }
+                }
+                PendingInstallAction.NONE -> Unit
+            }
+        }
         if (shouldAutoSyncClock(manualHour.value, manualDate.value, viewIndex.value)) {
             nowMillis.value = System.currentTimeMillis()
             val newHour = autoHour
@@ -1161,9 +1217,7 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
             saveMutex.withLock {
                 val curDate = selectedDate
                 val curHour = selectedHour
-                if (hasAnyData() && currentSignature(curDate, curHour) != lastSavedSignature) {
-                    persistLocked(curDate, curHour)
-                }
+                persistLocked(curDate, curHour)
             }
         }
     }
@@ -1199,7 +1253,11 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
             activeSlotHour.value = targetHour
 
             if (existing != null) {
-                viewIndex.value = records.value.indexOfFirst { it.id == existing.id }.takeIf { it >= 0 }
+                viewIndex.value = if (newManualHour == null && newManualDate == null) {
+                    null
+                } else {
+                    records.value.indexOfFirst { it.id == existing.id }.takeIf { it >= 0 }
+                }
                 loadRecord(existing, preserveAuto = isAuto)
             } else {
                 viewIndex.value = null
@@ -1216,15 +1274,9 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
     fun clearFieldsOnly() {
         loadedPsychroInputs.value = "" to ""
         loadedBaroInputs.value = "" to ""
-        listOf(
-            dryBulb, wetBulb, dewPoint, rh, vapourPressure,
-            windSpeed, windDirection, totalCloud, visibility,
-            lowCloudType, mediumCloudType, highCloudType,
-            lowCloudAmount, mediumCloudAmount, highCloudAmount,
-            slp, pastSlp, mslp,
-            maxTemp, maxTempAfterSet, minTemp, minTempAfterSet,
-            rain, ground, evaporation, waterTemp
-        ).forEach { it.value = "" }
+        for (i in allSheetFields.indices) {
+            allSheetFields[i].value = ""
+        }
         remarks.value = ""
         customFieldValues.clear()
     }
@@ -1382,6 +1434,7 @@ class ObservationViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun persistLocked(targetDate: String, targetHour: String) {
         if (!hasAnyData()) return
+        if (currentSignature(targetDate, targetHour) == lastSavedSignature) return
         saving.value = true
         saveStatus.value = "Saving…"
         try {

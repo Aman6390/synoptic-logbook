@@ -155,4 +155,217 @@ class MeteorologicalCalculator800Test {
             }
         }
     }
+
+    @Test
+    fun testAllSevenCsvTablesExhaustiveParityAndMonotonicity() {
+        val tablesDir = File("src/main/assets/tables")
+
+        fun parse2DReference(fileName: String, skipLines: Int): Triple<List<Double>, List<Double>, Map<Pair<Int, Int>, Double>> {
+            val lines = File(tablesDir, fileName).readLines()
+            val header = lines[skipLines].split(",").drop(1).map { it.trim().toDouble() }
+            val rows = mutableListOf<Double>()
+            val cells = HashMap<Pair<Int, Int>, Double>()
+            for (r in (skipLines + 1) until lines.size) {
+                val parts = lines[r].split(",")
+                val db = parts[0].trim().toDoubleOrNull() ?: continue
+                rows.add(db)
+                val dbT = Math.round(db * 10.0).toInt()
+                for (c in 1 until parts.size) {
+                    val wb = header.getOrNull(c - 1) ?: continue
+                    val v = parts[c].trim().toDoubleOrNull() ?: continue
+                    val wbT = Math.round(wb * 10.0).toInt()
+                    cells[dbT to wbT] = v
+                }
+            }
+            return Triple(rows, header, cells)
+        }
+
+        // 1. VP table exhaustive parity (-60.0..50.9) & monotonicity
+        val vpLines = File(tablesDir, "vp_table.csv").readLines()
+        val vpRef = HashMap<Int, Double>()
+        for (r in 1 until vpLines.size) {
+            val parts = vpLines[r].split(",")
+            val rawKey = parts[0].trim()
+            val isNeg = rawKey.startsWith("-")
+            val base = rawKey.toInt()
+            for (c in 0..9) {
+                val v = parts[c + 1].trim().toDouble()
+                val tenths = if (isNeg) base * 10 - c else base * 10 + c
+                vpRef[tenths] = v
+                val got = MeteorologicalCalculator800.getVpExact(tenths / 10.0)
+                if (tenths < -600) {
+                    assertEquals(null, got)
+                } else {
+                    assertNotNull("VP missing for ${tenths / 10.0}", got)
+                    assertEquals("VP mismatch at ${tenths / 10.0}", v, got!!, 0.0001)
+                }
+            }
+        }
+        for (t in -599..509) {
+            assertTrue("VP non-monotonic at ${t / 10.0}", vpRef[t]!! >= vpRef[t - 1]!!)
+        }
+
+        // 2 & 3. Standard tables (dew_point_table.csv & rh_table.csv) exhaustive parity & monotonicity
+        val (stdRows, stdCols, dpStdRef) = parse2DReference("dew_point_table.csv", skipLines = 1)
+        val (_, _, rhStdRef) = parse2DReference("rh_table.csv", skipLines = 1)
+        for (db in stdRows) {
+            val dbT = Math.round(db * 10.0).toInt()
+            for (wb in stdCols) {
+                if (wb > db) continue
+                val wbT = Math.round(wb * 10.0).toInt()
+                val expDp = dpStdRef[dbT to wbT]
+                val expRh = rhStdRef[dbT to wbT]
+                val res = MeteorologicalCalculator800.calculatePsychrometrics(db, wb)
+                if (expDp != null && expRh != null) {
+                    assertEquals("Std DP mismatch at DB=$db WB=$wb", expDp, res.dewPoint!!, 0.0001)
+                    assertEquals("Std RH mismatch at DB=$db WB=$wb", expRh, res.rh!!, 0.0001)
+                    if (expDp < -60.0 || expDp > 50.9) {
+                        assertEquals("Expected null VP at DB=$db WB=$wb DP=$expDp", null, res.vp)
+                    } else {
+                        val expVp = vpRef[Math.round(expDp * 10.0).toInt()]
+                        assertEquals("Std VP mismatch at DB=$db WB=$wb", expVp!!, res.vp!!, 0.0001)
+                    }
+                } else {
+                    assertEquals("Temperature out of range!", res.error)
+                }
+            }
+        }
+        // Standard DP & RH horizontal monotonicity (increasing WB for fixed DB, split at ice/water bulb 0.0°C regime)
+        for (db in stdRows) {
+            val dbT = Math.round(db * 10.0).toInt()
+            var prevIceDp: Double? = null
+            var prevWatDp: Double? = null
+            var prevIceRh: Double? = null
+            var prevWatRh: Double? = null
+            for (wb in stdCols) {
+                val wbT = Math.round(wb * 10.0).toInt()
+                val dp = dpStdRef[dbT to wbT]
+                if (dp != null) {
+                    if (wbT < 0) {
+                        if (prevIceDp != null) assertTrue("Std DP ice non-monotonic DB=$db WB=$wb", dp >= prevIceDp)
+                        prevIceDp = dp
+                    } else {
+                        if (prevWatDp != null) assertTrue("Std DP water non-monotonic DB=$db WB=$wb", dp >= prevWatDp)
+                        prevWatDp = dp
+                    }
+                }
+                val rh = rhStdRef[dbT to wbT]
+                if (rh != null) {
+                    if (wbT < 0) {
+                        if (prevIceRh != null) assertTrue("Std RH ice non-monotonic DB=$db WB=$wb", rh >= prevIceRh)
+                        prevIceRh = rh
+                    } else {
+                        if (prevWatRh != null) assertTrue("Std RH water non-monotonic DB=$db WB=$wb", rh >= prevWatRh)
+                        prevWatRh = rh
+                    }
+                }
+            }
+        }
+
+        // 4 & 5. High tables (dew_point_high.csv & rh_high.csv) exhaustive parity & RH monotonicity
+        val (hiRows, hiCols, dpHiRef) = parse2DReference("dew_point_high.csv", skipLines = 0)
+        val (_, _, rhHiRef) = parse2DReference("rh_high.csv", skipLines = 0)
+        for (db in hiRows) {
+            val dbT = Math.round(db * 10.0).toInt()
+            for (wb in hiCols) {
+                if (wb <= 20.2 || wb > db) continue
+                val wbT = Math.round(wb * 10.0).toInt()
+                val expDp = dpHiRef[dbT to wbT]
+                val expRh = rhHiRef[dbT to wbT]
+                val res = MeteorologicalCalculator800.calculatePsychrometrics(db, wb)
+                if (expDp != null && expRh != null) {
+                    assertEquals("High DP mismatch at DB=$db WB=$wb", expDp, res.dewPoint!!, 0.0001)
+                    assertEquals("High RH mismatch at DB=$db WB=$wb", expRh, res.rh!!, 0.0001)
+                    val expVp = vpRef[Math.round(expDp * 10.0).toInt()]
+                    assertEquals("High VP mismatch at DB=$db WB=$wb", expVp!!, res.vp!!, 0.0001)
+                } else {
+                    assertEquals("Temperature out of range!", res.error)
+                }
+            }
+        }
+        val knownUpstreamRhHighAnomalies = setOf(295 to 275, 340 to 260)
+        for (db in hiRows) {
+            val dbT = Math.round(db * 10.0).toInt()
+            var prevRh: Double? = null
+            for (wb in hiCols) {
+                val wbT = Math.round(wb * 10.0).toInt()
+                val rh = rhHiRef[dbT to wbT]
+                if (rh != null) {
+                    assertTrue("RH out of [0,100] at DB=$db WB=$wb: $rh", rh in 0.0..100.0)
+                    if (dbT == wbT) assertEquals("Saturation RH must be 100 at DB=WB=$db", 100.0, rh, 0.0001)
+                    if (prevRh != null && (dbT to wbT) !in knownUpstreamRhHighAnomalies) {
+                        assertTrue("High RH non-monotonic DB=$db WB=$wb", rh >= prevRh)
+                    }
+                    if ((dbT to wbT) !in knownUpstreamRhHighAnomalies) {
+                        prevRh = rh
+                    }
+                }
+            }
+        }
+
+        // 6 & 7. Bar reduction & Correction tables exhaustive parity & monotonicity
+        val corrLines = File(tablesDir, "correction_table.csv").readLines()
+        val corrCols = corrLines[0].split(",").drop(1).map { it.trim().toInt() }
+        val corrRef = HashMap<Pair<Int, Int>, Double>()
+        for (r in 1 until corrLines.size) {
+            val parts = corrLines[r].split(",")
+            val diffT = Math.round(parts[0].trim().toDouble() * 10.0).toInt()
+            var prevCorr: Double? = null
+            for (c in 1 until parts.size) {
+                val colVal = corrCols[c - 1]
+                val v = parts[c].trim().toDouble()
+                corrRef[diffT to colVal] = v
+                if (prevCorr != null) assertTrue("Correction non-monotonic at diffT=$diffT col=$colVal", v >= prevCorr)
+                prevCorr = v
+            }
+        }
+        for (colVal in corrCols) {
+            var prevCorr: Double? = null
+            for (diffT in 1..20) {
+                val v = corrRef[diffT to colVal]!!
+                if (prevCorr != null) assertTrue("Correction non-monotonic vertically at diffT=$diffT col=$colVal", v > prevCorr)
+                prevCorr = v
+            }
+        }
+
+        val barLines = File(tablesDir, "bar_reduction_table.csv").readLines()
+        val barSlps = barLines[0].split(",").drop(1).map { it.trim().toInt() }
+        for (r in 1 until barLines.size) {
+            val parts = barLines[r].split(",")
+            val bounds = parts[0].trim().split(" - ")
+            val lower = bounds[0].trim().toDouble()
+            val upper = bounds[1].trim().toDouble()
+            val midDb = (lower + upper) / 2.0
+            val vals = parts.drop(1).map { it.trim().toDouble() }
+
+            // Monotonicity across SLP columns
+            for (i in 1 until vals.size) {
+                assertTrue("Bar reduction non-monotonic at row ${parts[0]}", vals[i] > vals[i - 1])
+            }
+
+            // Exact even SLP parity for all 26 columns (including 866)
+            for (i in barSlps.indices) {
+                val slp = barSlps[i].toDouble()
+                val got = MeteorologicalCalculator800.calculateMslp(midDb, slp)
+                assertNotNull("MSLP null at DB=$midDb SLP=$slp", got)
+                assertEquals("MSLP parity mismatch at DB=$midDb SLP=$slp", vals[i], got!!, 0.0001)
+            }
+
+            // Interpolated SLP parity across all 0.1..1.9 offsets for representative and edge columns
+            for (i in 0 until barSlps.lastIndex) {
+                val baseSlp = barSlps[i]
+                val baseMslp = vals[i]
+                val nextMslp = vals[i + 1]
+                val mslpDiff = Math.round(nextMslp - baseMslp).toInt()
+                for (diffT in 1..19) {
+                    val slp = baseSlp + diffT / 10.0
+                    val expectedCorr = corrRef[diffT to mslpDiff]
+                        ?: (Math.round((mslpDiff * (diffT / 10.0) / 2.0) * 10.0) / 10.0)
+                    val got = MeteorologicalCalculator800.calculateMslp(midDb, slp)
+                    assertNotNull("Interpolated MSLP null at DB=$midDb SLP=$slp", got)
+                    assertEquals("Interpolated MSLP mismatch at DB=$midDb SLP=$slp", baseMslp + expectedCorr, got!!, 0.0001)
+                }
+            }
+        }
+    }
 }

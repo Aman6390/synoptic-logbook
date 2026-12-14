@@ -5,6 +5,8 @@ import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -98,6 +100,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberDatePickerState
@@ -115,10 +118,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -357,6 +362,12 @@ private fun themeAmber(colors: androidx.compose.material3.ColorScheme): Color =
 // ---------------------------------------------------------------------------
 // Focus chain (FKey & FOCUS_CHAIN live in ObservationViewModel.kt)
 val LocalIsScreenLocked = compositionLocalOf { false }
+private val LocalCellFieldColors = staticCompositionLocalOf<TextFieldColors?> { null }
+
+private val REGEX_INT_SIGNED = Regex("^-?\\d*$")
+private val REGEX_DECIMAL_1 = Regex("^-?\\d*(\\.\\d{0,1})?$")
+private val REGEX_DECIMAL_2 = Regex("^-?\\d*(\\.\\d{0,2})?$")
+private val REGEX_DECIMAL_ANY = Regex("^-?\\d*(\\.\\d*)?$")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -540,6 +551,13 @@ class MainActivity : ComponentActivity() {
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
+                                    vm.updateStatusMessage.value?.let { statusMsg ->
+                                        Text(
+                                            text = statusMsg,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 }
                             },
                             confirmButton = {
@@ -658,64 +676,14 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                     }
                 }
             }
-            cameraManager.registerTorchCallback(callback, null)
+            cameraManager.registerTorchCallback(callback, Handler(Looper.getMainLooper()))
             onDispose {
                 cameraManager.unregisterTorchCallback(callback)
             }
         }
     }
 
-    // MVVM: all state + logic lives in ObservationViewModel; this composable
-    // only observes it. Aliases keep the UI body readable.
-    val showHourPicker = vm.showHourPicker
-    val showWindPicker = vm.showWindPicker
-    val showGroundPicker = vm.showGroundPicker
-    val showLowOktaPicker = vm.showLowOktaPicker
-    val showMedOktaPicker = vm.showMedOktaPicker
-    val showHighOktaPicker = vm.showHighOktaPicker
-    val showTotalOktaPicker = vm.showTotalOktaPicker
-
-    val dryBulb = vm.dryBulb
-    val wetBulb = vm.wetBulb
-    val dewPoint = vm.dewPoint
-    val rh = vm.rh
-    val vapourPressure = vm.vapourPressure
-    val windSpeed = vm.windSpeed
-    val windDirection = vm.windDirection
-    val totalCloud = vm.totalCloud
-    val visibility = vm.visibility
-    val lowCloudType = vm.lowCloudType
-    val mediumCloudType = vm.mediumCloudType
-    val highCloudType = vm.highCloudType
-    val lowCloudAmount = vm.lowCloudAmount
-    val mediumCloudAmount = vm.mediumCloudAmount
-    val highCloudAmount = vm.highCloudAmount
-    val slp = vm.slp
-    val pastSlp = vm.pastSlp
-    val mslp = vm.mslp
-    val maxTemp = vm.maxTemp
-    val maxTempAfterSet = vm.maxTempAfterSet
-    val minTemp = vm.minTemp
-    val minTempAfterSet = vm.minTempAfterSet
-    val rain = vm.rain
-    val ground = vm.ground
-    val evaporation = vm.evaporation
-    val waterTemp = vm.waterTemp
-
-    val saveStatus = vm.saveStatus
-
-    val records = vm.records.collectAsState().value
-    val viewIndex = vm.viewIndex
-    val editingId = vm.editingId
-
-    val autoHour = vm.autoHour
-    val isAuto = vm.isAuto
-    val selectedHour = vm.selectedHour
     val isMainSynoptic = vm.isMainSynoptic
-    val pressureChange = vm.pressureChange
-    val posLabel = vm.posLabel
-    val canGoOlder = vm.canGoOlder
-    val canGoNewer = vm.canGoNewer
 
     // ---------- Focus chain (auto focus shifting) ----------
     val focusManager = LocalFocusManager.current
@@ -730,27 +698,33 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
     val cursorOverrides = vm.cursorNextOverrides.value
 
     /** Move focus to the next chosen box (Option B override or default visible sequence); open pickers automatically. */
-    fun advance(from: FKey) {
-        val nextKey = resolveNextFocusTarget(from, visibleChain, cursorOverrides)
+    fun advanceWith(from: FKey, chain: List<FKey>, overrides: Map<FKey, String>) {
+        val nextKey = resolveNextFocusTarget(from, chain, overrides)
         if (nextKey == null) {
             focusManager.clearFocus()
             return
         }
         when (nextKey) {
-            FKey.WIND_DIR -> { focusManager.clearFocus(); showWindPicker.value = true }
-            FKey.GROUND -> { focusManager.clearFocus(); showGroundPicker.value = true }
-            FKey.LOW_OKTA -> { focusManager.clearFocus(); showLowOktaPicker.value = true }
-            FKey.MED_OKTA -> { focusManager.clearFocus(); showMedOktaPicker.value = true }
-            FKey.HIGH_OKTA -> { focusManager.clearFocus(); showHighOktaPicker.value = true }
-            FKey.TOTAL_CLOUD -> { focusManager.clearFocus(); showTotalOktaPicker.value = true }
+            FKey.WIND_DIR -> { focusManager.clearFocus(); vm.showWindPicker.value = true }
+            FKey.GROUND -> { focusManager.clearFocus(); vm.showGroundPicker.value = true }
+            FKey.LOW_OKTA -> { focusManager.clearFocus(); vm.showLowOktaPicker.value = true }
+            FKey.MED_OKTA -> { focusManager.clearFocus(); vm.showMedOktaPicker.value = true }
+            FKey.HIGH_OKTA -> { focusManager.clearFocus(); vm.showHighOktaPicker.value = true }
+            FKey.TOTAL_CLOUD -> { focusManager.clearFocus(); vm.showTotalOktaPicker.value = true }
             else -> runCatching { requesters[nextKey]?.requestFocus() }
         }
     }
 
-    /** Focus link for a cell: requester + onNext (null onNext => ImeAction.Done). */
-    fun link(key: FKey): Pair<FocusRequester?, (() -> Unit)?> =
-        if (resolveNextFocusTarget(key, visibleChain, cursorOverrides) == null) requesters[key] to null
-        else requesters[key] to { advance(key) }
+    /** Memoized focus links for all cells: requester + onNext (null onNext => ImeAction.Done). */
+    val focusLinks = remember(visibleChain, cursorOverrides) {
+        FOCUS_CHAIN.associateWith { key ->
+            if (resolveNextFocusTarget(key, visibleChain, cursorOverrides) == null) {
+                requesters[key] to null
+            } else {
+                requesters[key] to { advanceWith(key, visibleChain, cursorOverrides) }
+            }
+        }
+    }
 
     var shortTapUnlockHintTrigger by remember { mutableStateOf(0) }
     var showShortTapUnlockHint by remember { mutableStateOf(false) }
@@ -765,7 +739,12 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
         }
     }
 
-    CompositionLocalProvider(LocalIsScreenLocked provides vm.isScreenLocked.value) {
+    val fieldColors = cellFieldColors()
+
+    CompositionLocalProvider(
+        LocalIsScreenLocked provides vm.isScreenLocked.value,
+        LocalCellFieldColors provides fieldColors
+    ) {
         Box(Modifier.fillMaxSize()) {
             Column(
                 Modifier
@@ -775,527 +754,649 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                // Top Action Bar: Left (Menu, Delete), Center (Synoptic Hour Capsule), Right (Mini Notepad, Lock Pill)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = onMenuClick,
-                                enabled = !vm.isScreenLocked.value
-                            ) {
-                                Icon(Icons.Filled.Menu, contentDescription = "Open menu")
-                            }
-                            IconButton(
-                                onClick = { vm.showDeleteConfirm.value = true },
-                                enabled = editingId.value != null && !vm.isScreenLocked.value
-                            ) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Delete this observation")
-                            }
-                        }
-                    }
-                    SynopticHourCapsule(
-                        hourText = "$selectedHour UTC",
-                        isAuto = vm.isAuto && vm.isAutoDate,
-                        onClick = { if (!vm.isScreenLocked.value) showHourPicker.value = true }
-                    )
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            // Mini Notepad Button with active Cyan dot indicator
-                            Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                                IconButton(
-                                    onClick = { vm.showSideNotepad.value = true },
-                                    enabled = !vm.isScreenLocked.value,
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        IconEditNote,
-                                        contentDescription = "Open Mini Notepad",
-                                        tint = if (vm.showSideNotepad.value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                if (vm.hasAttachedNotes) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(top = 4.dp, end = 4.dp)
-                                            .size(6.dp)
-                                            .background(MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(50))
-                                    )
-                                }
-                            }
-                            // Screen Lock Pill: 1-Tap to Lock, 2-Second Hold to Unlock
-                            ScreenLockPillButton(
-                                isLocked = vm.isScreenLocked.value,
-                                isGlassDark = isGlassDark,
-                                onLock = {
-                                    focusManager.clearFocus()
-                                    vm.showSideNotepad.value = false
-                                    vm.lockScreen()
-                                },
-                                onUnlock = { vm.unlockScreen() },
-                                onShortTapWhileLocked = { shortTapUnlockHintTrigger++ }
-                            )
-                        }
-                    }
-                }
-
-                // Sub-Header Row: Left (Record Navigation Pill + Flashlight), Right (Auto-save status)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = when {
-                                isGlassDark -> Color.White.copy(alpha = 0.05f)
-                                isSoftDark -> SoftDarkSurfaceVariant.copy(alpha = 0.7f)
-                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                when {
-                                    isGlassDark -> Color.White.copy(alpha = 0.12f)
-                                    isSoftDark -> SoftDarkBorder
-                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                                }
-                            )
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
-                            ) {
-                                IconButton(
-                                    onClick = { vm.goOlder() },
-                                    enabled = canGoOlder && !vm.isScreenLocked.value,
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Filled.KeyboardArrowLeft,
-                                        contentDescription = "Older entry",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Text(
-                                    text = posLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    modifier = Modifier.padding(horizontal = 4.dp)
-                                )
-                                IconButton(
-                                    onClick = { vm.goNewer() },
-                                    enabled = canGoNewer && !vm.isScreenLocked.value,
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Filled.KeyboardArrowRight,
-                                        contentDescription = "Newer entry",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Flashlight toggle button right next to NEW capsule (locked when screen is locked)
-                        val canToggleFlash = torchCameraId != null && !vm.isScreenLocked.value
-                        val flashAmber = themeAmber(MaterialTheme.colorScheme)
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = when {
-                                isFlashlightOn -> flashAmber.copy(alpha = 0.22f)
-                                isGlassDark -> Color.White.copy(alpha = 0.05f)
-                                isSoftDark -> SoftDarkSurfaceVariant.copy(alpha = 0.7f)
-                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                when {
-                                    isFlashlightOn -> flashAmber.copy(alpha = 0.75f)
-                                    isGlassDark -> Color.White.copy(alpha = 0.12f)
-                                    isSoftDark -> SoftDarkBorder
-                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                                }
-                            )
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    val camId = torchCameraId ?: return@IconButton
-                                    val next = !isFlashlightOn
-                                    try {
-                                        cameraManager?.setTorchMode(camId, next)
-                                        isFlashlightOn = next
-                                    } catch (_: Exception) {
-                                        // Ignore if torch unavailable or restricted
-                                    }
-                                },
-                                enabled = canToggleFlash,
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    imageVector = IconFlashlight,
-                                    contentDescription = if (isFlashlightOn) "Turn off flashlight" else "Turn on flashlight",
-                                    tint = when {
-                                        !canToggleFlash -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                        isFlashlightOn -> flashAmber
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = saveStatus.value ?: "Auto-saves as you type",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                // Locked Banner Indicator
-                if (vm.isScreenLocked.value) {
-                    val bannerScale by animateFloatAsState(
-                        targetValue = if (showShortTapUnlockHint) 1.02f else 1f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium
-                        ),
-                        label = "lockBannerPulse"
-                    )
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                scaleX = bannerScale
-                                scaleY = bannerScale
-                            },
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (showShortTapUnlockHint) 0.22f else 0.12f),
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.primary.copy(alpha = if (showShortTapUnlockHint) 0.9f else 0.45f)
-                        ),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                Icons.Filled.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (showShortTapUnlockHint) {
-                                    "HOLD LOCKED BUTTON FOR 2 SECONDS TO UNLOCK"
-                                } else {
-                                    "SCREEN LOCKED • HOLD LOCKED 2s TO UNLOCK"
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.5.sp
-                                ),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-
-                // Note preview snippet chip if notes attached and not locked
-                if (vm.hasAttachedNotes && !vm.isScreenLocked.value) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { vm.showSideNotepad.value = true },
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                IconEditNote,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            val previewSnippet = if (vm.remarks.value.isNotBlank()) {
-                                "Note: " + vm.remarks.value.replace("\n", " ").take(40) + (if (vm.remarks.value.length > 40) "…" else "")
-                            } else {
-                                "${vm.customFieldValues.count { it.value.isNotBlank() }} custom reading(s) attached"
-                            }
-                            Text(
-                                previewSnippet,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                "EDIT",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-
-        // ---------------- SECTION 1 ----------------
-        SectionCard(title = "SURFACE OBSERVATION") {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DecimalField("Dry bulb", dryBulb, Modifier.weight(1f), link(FKey.DRY), isError = vm.dryBulbError)
-                DecimalField("Wet bulb", wetBulb, Modifier.weight(1f), link(FKey.WET), isError = vm.wetBulbError)
-                DecimalField("Dew pt", dewPoint, Modifier.weight(1f), link(FKey.DEW))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DecimalField("RH %", rh, Modifier.weight(1f), link(FKey.RH))
-                DecimalField("Vapour", vapourPressure, Modifier.weight(1f), link(FKey.VAPOUR), maxDecimals = 2)
-                VisibilityField(visibility, Modifier.weight(1f), link(FKey.VIS))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                IntegerField("Wind kt", windSpeed, Modifier.weight(1f), link(FKey.WIND_SPEED))
-                PickerField(
-                    "Wind dir", windDirection, Modifier.weight(1f), link(FKey.WIND_DIR)
-                ) {
-                    showWindPicker.value = true
-                }
-                PickerField("Cloud amt", totalCloud, Modifier.weight(1f), link(FKey.TOTAL_CLOUD)) {
-                    showTotalOktaPicker.value = true
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextFieldCell("Low cloud", lowCloudType, Modifier.weight(1f), link(FKey.LOW_CT))
-                TextFieldCell("Med cloud", mediumCloudType, Modifier.weight(1f), link(FKey.MED_CT))
-                TextFieldCell("High cloud", highCloudType, Modifier.weight(1f), link(FKey.HIGH_CT))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PickerField("Low okta", lowCloudAmount, Modifier.weight(1f), link(FKey.LOW_OKTA)) {
-                    showLowOktaPicker.value = true
-                }
-                PickerField("Med okta", mediumCloudAmount, Modifier.weight(1f), link(FKey.MED_OKTA)) {
-                    showMedOktaPicker.value = true
-                }
-                PickerField("High okta", highCloudAmount, Modifier.weight(1f), link(FKey.HIGH_OKTA)) {
-                    showHighOktaPicker.value = true
-                }
-            }
-        }
-
-        // ---------------- SECTION 2 ----------------
-        SectionCard(title = "PRESSURE (hPa)") {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DecimalField("SLP", slp, Modifier.weight(1f), link(FKey.SLP), isError = vm.slpError)
-                DecimalField("Past SLP", pastSlp, Modifier.weight(1f), link(FKey.PAST_SLP), isError = vm.pastSlpError)
-                val diffColor = when {
-                    pressureChange.startsWith("+") -> themeGreen(MaterialTheme.colorScheme)
-                    pressureChange.startsWith("-") -> themeAmber(MaterialTheme.colorScheme)
-                    else -> MaterialTheme.colorScheme.onSurface
-                }
-                OutlinedTextField(
-                    value = pressureChange,
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Diff", maxLines = 1) },
-                    singleLine = true,
-                    textStyle = CellTextStyle.copy(color = diffColor),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    modifier = Modifier.weight(1f).fillMaxWidth()
+                TopBarRow(
+                    vm = vm,
+                    isGlassDark = isGlassDark,
+                    focusManager = focusManager,
+                    onMenuClick = onMenuClick,
+                    onShortTapWhileLocked = { shortTapUnlockHintTrigger++ }
                 )
-                DecimalField("MSLP", mslp, Modifier.weight(1f), link(FKey.MSLP))
-            }
-        }
 
-        // ---------------- SECTION 3 (0300 & 1200 UTC only) ----------------
-        AnimatedVisibility(
-            visible = isMainSynoptic,
-            enter = fadeIn(spring(dampingRatio = 0.78f, stiffness = 350f)) +
-                    expandVertically(spring(dampingRatio = 0.78f, stiffness = 350f)),
-            exit = fadeOut(spring(dampingRatio = 0.78f, stiffness = 350f)) +
-                   shrinkVertically(spring(dampingRatio = 0.78f, stiffness = 350f))
-        ) {
-            SectionCard(title = "MAX / MIN TEMPS (°C)") {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DecimalField("Max", maxTemp, Modifier.weight(1f), link(FKey.MAX), isError = vm.maxTempError)
-                    DecimalField("Max set", maxTempAfterSet, Modifier.weight(1f), link(FKey.MAX_SET), isError = vm.maxTempSetError)
-                    DecimalField("Min", minTemp, Modifier.weight(1f), link(FKey.MIN), isError = vm.minTempError)
-                    DecimalField("Min set", minTempAfterSet, Modifier.weight(1f), link(FKey.MIN_SET), isError = vm.minTempSetError)
+                SubHeaderRow(
+                    vm = vm,
+                    isGlassDark = isGlassDark,
+                    cameraManager = cameraManager,
+                    torchCameraId = torchCameraId,
+                    isFlashlightOn = isFlashlightOn,
+                    onFlashlightChange = { isFlashlightOn = it }
+                )
+
+                LockedBanner(
+                    isLocked = vm.isScreenLocked.value,
+                    showShortTapUnlockHint = showShortTapUnlockHint
+                )
+
+                AttachedNotesBanner(vm = vm)
+
+                // ---------------- SECTION 1 ----------------
+                SurfaceObservationCard(vm = vm, focusLinks = focusLinks)
+
+                // ---------------- SECTION 2 ----------------
+                PressureCard(vm = vm, focusLinks = focusLinks)
+
+                // ---------------- SECTION 3 (0300 & 1200 UTC only) ----------------
+                AnimatedVisibility(
+                    visible = isMainSynoptic,
+                    enter = fadeIn(spring(dampingRatio = 0.78f, stiffness = 350f)) +
+                            expandVertically(spring(dampingRatio = 0.78f, stiffness = 350f)),
+                    exit = fadeOut(spring(dampingRatio = 0.78f, stiffness = 350f)) +
+                           shrinkVertically(spring(dampingRatio = 0.78f, stiffness = 350f))
+                ) {
+                    MaxMinCard(vm = vm, focusLinks = focusLinks)
+                }
+
+                // ---------------- SECTION 4 ----------------
+                RainGroundCard(vm = vm, focusLinks = focusLinks)
+
+                // ---------------- SECTION 5 (0300 & 1200 UTC only) ----------------
+                AnimatedVisibility(
+                    visible = isMainSynoptic,
+                    enter = fadeIn(spring(dampingRatio = 0.78f, stiffness = 350f)) +
+                            expandVertically(spring(dampingRatio = 0.78f, stiffness = 350f)),
+                    exit = fadeOut(spring(dampingRatio = 0.78f, stiffness = 350f)) +
+                           shrinkVertically(spring(dampingRatio = 0.78f, stiffness = 350f))
+                ) {
+                    EvapWaterCard(vm = vm, focusLinks = focusLinks)
                 }
             }
-        }
 
-        // ---------------- SECTION 4 ----------------
-        SectionCard(title = "RAIN & GROUND") {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DecimalField("Rain (mm)", rain, Modifier.weight(1f), link(FKey.RAIN), isError = vm.rainError)
-                PickerField("Ground", ground, Modifier.weight(1f), link(FKey.GROUND)) {
-                    showGroundPicker.value = true
-                }
+            // Side Notepad slide-over panel
+            AnimatedVisibility(
+                visible = vm.showSideNotepad.value,
+                enter = fadeIn() + slideInHorizontally(
+                    initialOffsetX = { it },
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f)
+                ),
+                exit = fadeOut() + slideOutHorizontally(
+                    targetOffsetX = { it },
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f)
+                )
+            ) {
+                SideNotepadPanel(
+                    vm = vm,
+                    onClose = { vm.showSideNotepad.value = false }
+                )
             }
-        }
 
-        // ---------------- SECTION 5 (0300 & 1200 UTC only) ----------------
-        AnimatedVisibility(
-            visible = isMainSynoptic,
-            enter = fadeIn(spring(dampingRatio = 0.78f, stiffness = 350f)) +
-                    expandVertically(spring(dampingRatio = 0.78f, stiffness = 350f)),
-            exit = fadeOut(spring(dampingRatio = 0.78f, stiffness = 350f)) +
-                   shrinkVertically(spring(dampingRatio = 0.78f, stiffness = 350f))
-        ) {
-            SectionCard(title = "EVAPORATION & WATER") {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DecimalField("Evaporation (mm)", evaporation, Modifier.weight(1f), link(FKey.EVAP))
-                    DecimalField("Water temp", waterTemp, Modifier.weight(1f), link(FKey.WATER))
-                }
-            }
+            MatrixPickerHost(
+                vm = vm,
+                isGlassDark = isGlassDark,
+                onAdvance = { key -> advanceWith(key, visibleChain, cursorOverrides) }
+            )
         }
     }
 
-    // Side Notepad slide-over panel
-    AnimatedVisibility(
-        visible = vm.showSideNotepad.value,
-        enter = fadeIn() + slideInHorizontally(
-            initialOffsetX = { it },
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f)
-        ),
-        exit = fadeOut() + slideOutHorizontally(
-            targetOffsetX = { it },
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f)
-        )
+    // ---------------- Delete confirmation ----------------
+    DeleteConfirmDialogHost(vm = vm)
+
+    // ---------------- Dialogs ----------------
+    HourPickerDialogHost(vm = vm)
+}
+
+@Composable
+private fun TopBarRow(
+    vm: ObservationViewModel,
+    isGlassDark: Boolean,
+    focusManager: FocusManager,
+    onMenuClick: () -> Unit,
+    onShortTapWhileLocked: () -> Unit
+) {
+    val isLocked = LocalIsScreenLocked.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        SideNotepadPanel(
-            vm = vm,
-            onClose = { vm.showSideNotepad.value = false }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onMenuClick,
+                    enabled = !isLocked
+                ) {
+                    Icon(Icons.Filled.Menu, contentDescription = "Open menu")
+                }
+                IconButton(
+                    onClick = { vm.showDeleteConfirm.value = true },
+                    enabled = vm.editingId.value != null && !isLocked
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Delete this observation")
+                }
+            }
+        }
+        SynopticHourCapsule(
+            hourText = "${vm.selectedHour} UTC",
+            isAuto = vm.isAuto && vm.isAutoDate,
+            onClick = { if (!isLocked) vm.showHourPicker.value = true }
+        )
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Mini Notepad Button with active Cyan dot indicator
+                Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                    IconButton(
+                        onClick = { vm.showSideNotepad.value = true },
+                        enabled = !isLocked,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            IconEditNote,
+                            contentDescription = "Open Mini Notepad",
+                            tint = if (vm.showSideNotepad.value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (vm.hasAttachedNotes) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 4.dp, end = 4.dp)
+                                .size(6.dp)
+                                .background(MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(50))
+                        )
+                    }
+                }
+                // Screen Lock Pill: 1-Tap to Lock, 2-Second Hold to Unlock
+                ScreenLockPillButton(
+                    isLocked = isLocked,
+                    isGlassDark = isGlassDark,
+                    onLock = {
+                        focusManager.clearFocus()
+                        vm.showSideNotepad.value = false
+                        vm.lockScreen()
+                    },
+                    onUnlock = { vm.unlockScreen() },
+                    onShortTapWhileLocked = onShortTapWhileLocked
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubHeaderRow(
+    vm: ObservationViewModel,
+    isGlassDark: Boolean,
+    cameraManager: CameraManager?,
+    torchCameraId: String?,
+    isFlashlightOn: Boolean,
+    onFlashlightChange: (Boolean) -> Unit
+) {
+    val isLocked = LocalIsScreenLocked.current
+    // Collect records here so Room updates only recompose this sub-header rather than the 26 form fields.
+    @Suppress("UNUSED_VARIABLE")
+    val records = vm.records.collectAsState().value
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = when {
+                    isGlassDark -> Color.White.copy(alpha = 0.05f)
+                    isSoftDark -> SoftDarkSurfaceVariant.copy(alpha = 0.7f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        isGlassDark -> Color.White.copy(alpha = 0.12f)
+                        isSoftDark -> SoftDarkBorder
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                    }
+                )
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
+                ) {
+                    IconButton(
+                        onClick = { vm.goOlder() },
+                        enabled = vm.canGoOlder && !isLocked,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.KeyboardArrowLeft,
+                            contentDescription = "Older entry",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = vm.posLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    IconButton(
+                        onClick = { vm.goNewer() },
+                        enabled = vm.canGoNewer && !isLocked,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.KeyboardArrowRight,
+                            contentDescription = "Newer entry",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // Flashlight toggle button right next to NEW capsule (locked when screen is locked)
+            val canToggleFlash = torchCameraId != null && !isLocked
+            val flashAmber = themeAmber(MaterialTheme.colorScheme)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = when {
+                    isFlashlightOn -> flashAmber.copy(alpha = 0.22f)
+                    isGlassDark -> Color.White.copy(alpha = 0.05f)
+                    isSoftDark -> SoftDarkSurfaceVariant.copy(alpha = 0.7f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                },
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        isFlashlightOn -> flashAmber.copy(alpha = 0.75f)
+                        isGlassDark -> Color.White.copy(alpha = 0.12f)
+                        isSoftDark -> SoftDarkBorder
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                    }
+                )
+            ) {
+                IconButton(
+                    onClick = {
+                        val camId = torchCameraId ?: return@IconButton
+                        val next = !isFlashlightOn
+                        try {
+                            cameraManager?.setTorchMode(camId, next)
+                            onFlashlightChange(next)
+                        } catch (_: Exception) {
+                            // Ignore if torch unavailable or restricted
+                        }
+                    },
+                    enabled = canToggleFlash,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = IconFlashlight,
+                        contentDescription = if (isFlashlightOn) "Turn off flashlight" else "Turn on flashlight",
+                        tint = when {
+                            !canToggleFlash -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            isFlashlightOn -> flashAmber
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = vm.saveStatus.value ?: "Auto-saves as you type",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
 
-    // Unified Ambidextrous Matrix Picker for all 4 Cloud Amount fields
+@Composable
+private fun LockedBanner(
+    isLocked: Boolean,
+    showShortTapUnlockHint: Boolean
+) {
+    if (!isLocked) return
+    val bannerScale by animateFloatAsState(
+        targetValue = if (showShortTapUnlockHint) 1.02f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "lockBannerPulse"
+    )
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = bannerScale
+                scaleY = bannerScale
+            },
+        color = MaterialTheme.colorScheme.primary.copy(alpha = if (showShortTapUnlockHint) 0.22f else 0.12f),
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.primary.copy(alpha = if (showShortTapUnlockHint) 0.9f else 0.45f)
+        ),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                Icons.Filled.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(13.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = if (showShortTapUnlockHint) {
+                    "HOLD LOCKED BUTTON FOR 2 SECONDS TO UNLOCK"
+                } else {
+                    "SCREEN LOCKED • HOLD LOCKED 2s TO UNLOCK"
+                },
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp
+                ),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+private fun AttachedNotesBanner(vm: ObservationViewModel) {
+    val isLocked = LocalIsScreenLocked.current
+    if (!vm.hasAttachedNotes || isLocked) return
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { vm.showSideNotepad.value = true },
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                IconEditNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            val previewSnippet = if (vm.remarks.value.isNotBlank()) {
+                "Note: " + vm.remarks.value.replace("\n", " ").take(40) + (if (vm.remarks.value.length > 40) "…" else "")
+            } else {
+                "${vm.customFieldValues.count { it.value.isNotBlank() }} custom reading(s) attached"
+            }
+            Text(
+                previewSnippet,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "EDIT",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+private fun SurfaceObservationCard(
+    vm: ObservationViewModel,
+    focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
+) {
+    SectionCard(title = "SURFACE OBSERVATION") {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DecimalField("Dry bulb", vm.dryBulb, Modifier.weight(1f), focusLinks[FKey.DRY], isError = vm.dryBulbError)
+            DecimalField("Wet bulb", vm.wetBulb, Modifier.weight(1f), focusLinks[FKey.WET], isError = vm.wetBulbError)
+            DecimalField("Dew pt", vm.dewPoint, Modifier.weight(1f), focusLinks[FKey.DEW])
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DecimalField("RH %", vm.rh, Modifier.weight(1f), focusLinks[FKey.RH])
+            DecimalField("Vapour", vm.vapourPressure, Modifier.weight(1f), focusLinks[FKey.VAPOUR], maxDecimals = 2)
+            VisibilityField(vm.visibility, Modifier.weight(1f), focusLinks[FKey.VIS])
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            IntegerField("Wind kt", vm.windSpeed, Modifier.weight(1f), focusLinks[FKey.WIND_SPEED])
+            PickerField(
+                "Wind dir", vm.windDirection, Modifier.weight(1f), focusLinks[FKey.WIND_DIR]
+            ) {
+                vm.showWindPicker.value = true
+            }
+            PickerField("Cloud amt", vm.totalCloud, Modifier.weight(1f), focusLinks[FKey.TOTAL_CLOUD]) {
+                vm.showTotalOktaPicker.value = true
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextFieldCell("Low cloud", vm.lowCloudType, Modifier.weight(1f), focusLinks[FKey.LOW_CT])
+            TextFieldCell("Med cloud", vm.mediumCloudType, Modifier.weight(1f), focusLinks[FKey.MED_CT])
+            TextFieldCell("High cloud", vm.highCloudType, Modifier.weight(1f), focusLinks[FKey.HIGH_CT])
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PickerField("Low okta", vm.lowCloudAmount, Modifier.weight(1f), focusLinks[FKey.LOW_OKTA]) {
+                vm.showLowOktaPicker.value = true
+            }
+            PickerField("Med okta", vm.mediumCloudAmount, Modifier.weight(1f), focusLinks[FKey.MED_OKTA]) {
+                vm.showMedOktaPicker.value = true
+            }
+            PickerField("High okta", vm.highCloudAmount, Modifier.weight(1f), focusLinks[FKey.HIGH_OKTA]) {
+                vm.showHighOktaPicker.value = true
+            }
+        }
+    }
+}
+
+@Composable
+private fun PressureDiffField(
+    vm: ObservationViewModel,
+    modifier: Modifier = Modifier
+) {
+    val pressureChange = vm.pressureChange
+    val diffColor = when {
+        pressureChange.startsWith("+") -> themeGreen(MaterialTheme.colorScheme)
+        pressureChange.startsWith("-") -> themeAmber(MaterialTheme.colorScheme)
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    OutlinedTextField(
+        value = pressureChange,
+        onValueChange = {},
+        readOnly = true,
+        label = { Text("Diff", maxLines = 1) },
+        singleLine = true,
+        textStyle = CellTextStyle.copy(color = diffColor),
+        shape = RoundedCornerShape(10.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+        ),
+        modifier = modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun PressureCard(
+    vm: ObservationViewModel,
+    focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
+) {
+    SectionCard(title = "PRESSURE (hPa)") {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DecimalField("SLP", vm.slp, Modifier.weight(1f), focusLinks[FKey.SLP], isError = vm.slpError)
+            DecimalField("Past SLP", vm.pastSlp, Modifier.weight(1f), focusLinks[FKey.PAST_SLP], isError = vm.pastSlpError)
+            PressureDiffField(vm = vm, modifier = Modifier.weight(1f))
+            DecimalField("MSLP", vm.mslp, Modifier.weight(1f), focusLinks[FKey.MSLP])
+        }
+    }
+}
+
+@Composable
+private fun MaxMinCard(
+    vm: ObservationViewModel,
+    focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
+) {
+    SectionCard(title = "MAX / MIN TEMPS (°C)") {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DecimalField("Max", vm.maxTemp, Modifier.weight(1f), focusLinks[FKey.MAX], isError = vm.maxTempError)
+            DecimalField("Max set", vm.maxTempAfterSet, Modifier.weight(1f), focusLinks[FKey.MAX_SET], isError = vm.maxTempSetError)
+            DecimalField("Min", vm.minTemp, Modifier.weight(1f), focusLinks[FKey.MIN], isError = vm.minTempError)
+            DecimalField("Min set", vm.minTempAfterSet, Modifier.weight(1f), focusLinks[FKey.MIN_SET], isError = vm.minTempSetError)
+        }
+    }
+}
+
+@Composable
+private fun RainGroundCard(
+    vm: ObservationViewModel,
+    focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
+) {
+    SectionCard(title = "RAIN & GROUND") {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DecimalField("Rain (mm)", vm.rain, Modifier.weight(1f), focusLinks[FKey.RAIN], isError = vm.rainError)
+            PickerField("Ground", vm.ground, Modifier.weight(1f), focusLinks[FKey.GROUND]) {
+                vm.showGroundPicker.value = true
+            }
+        }
+    }
+}
+
+@Composable
+private fun EvapWaterCard(
+    vm: ObservationViewModel,
+    focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
+) {
+    SectionCard(title = "EVAPORATION & WATER") {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DecimalField("Evaporation (mm)", vm.evaporation, Modifier.weight(1f), focusLinks[FKey.EVAP])
+            DecimalField("Water temp", vm.waterTemp, Modifier.weight(1f), focusLinks[FKey.WATER])
+        }
+    }
+}
+
+@Composable
+private fun MatrixPickerHost(
+    vm: ObservationViewModel,
+    isGlassDark: Boolean,
+    onAdvance: (FKey) -> Unit
+) {
+    // Unified Ambidextrous Matrix Picker for all 4 Cloud Amount fields + Wind Dir + Ground
     val activeMatrixPicker = when {
-        showTotalOktaPicker.value -> MatrixPickerTarget(
+        vm.showTotalOktaPicker.value -> MatrixPickerTarget(
             title = "Total cloud amount (oktas)",
             options = vm.oktaOptions.value,
-            selected = totalCloud.value,
+            selected = vm.totalCloud.value,
             columns = 3,
             isOkta = true,
             onSelect = {
-                totalCloud.value = it
-                showTotalOktaPicker.value = false
-                advance(FKey.TOTAL_CLOUD)
+                vm.totalCloud.value = it
+                vm.showTotalOktaPicker.value = false
+                onAdvance(FKey.TOTAL_CLOUD)
             },
             onEditOptions = {
                 vm.editingOptionCategory.value = EditableOptionCategory.OKTA
                 vm.showOptionsEditorDialog.value = true
             },
-            onDismiss = { showTotalOktaPicker.value = false }
+            onDismiss = { vm.showTotalOktaPicker.value = false }
         )
-        showLowOktaPicker.value -> MatrixPickerTarget(
+        vm.showLowOktaPicker.value -> MatrixPickerTarget(
             title = "Low cloud amount (oktas)",
             options = vm.oktaOptions.value,
-            selected = lowCloudAmount.value,
+            selected = vm.lowCloudAmount.value,
             columns = 3,
             isOkta = true,
             onSelect = {
-                lowCloudAmount.value = it
-                showLowOktaPicker.value = false
-                advance(FKey.LOW_OKTA)
+                vm.lowCloudAmount.value = it
+                vm.showLowOktaPicker.value = false
+                onAdvance(FKey.LOW_OKTA)
             },
             onEditOptions = {
                 vm.editingOptionCategory.value = EditableOptionCategory.OKTA
                 vm.showOptionsEditorDialog.value = true
             },
-            onDismiss = { showLowOktaPicker.value = false }
+            onDismiss = { vm.showLowOktaPicker.value = false }
         )
-        showMedOktaPicker.value -> MatrixPickerTarget(
+        vm.showMedOktaPicker.value -> MatrixPickerTarget(
             title = "Medium cloud amount (oktas)",
             options = vm.oktaOptions.value,
-            selected = mediumCloudAmount.value,
+            selected = vm.mediumCloudAmount.value,
             columns = 3,
             isOkta = true,
             onSelect = {
-                mediumCloudAmount.value = it
-                showMedOktaPicker.value = false
-                advance(FKey.MED_OKTA)
+                vm.mediumCloudAmount.value = it
+                vm.showMedOktaPicker.value = false
+                onAdvance(FKey.MED_OKTA)
             },
             onEditOptions = {
                 vm.editingOptionCategory.value = EditableOptionCategory.OKTA
                 vm.showOptionsEditorDialog.value = true
             },
-            onDismiss = { showMedOktaPicker.value = false }
+            onDismiss = { vm.showMedOktaPicker.value = false }
         )
-        showHighOktaPicker.value -> MatrixPickerTarget(
+        vm.showHighOktaPicker.value -> MatrixPickerTarget(
             title = "High cloud amount (oktas)",
             options = vm.oktaOptions.value,
-            selected = highCloudAmount.value,
+            selected = vm.highCloudAmount.value,
             columns = 3,
             isOkta = true,
             onSelect = {
-                highCloudAmount.value = it
-                showHighOktaPicker.value = false
-                advance(FKey.HIGH_OKTA)
+                vm.highCloudAmount.value = it
+                vm.showHighOktaPicker.value = false
+                onAdvance(FKey.HIGH_OKTA)
             },
             onEditOptions = {
                 vm.editingOptionCategory.value = EditableOptionCategory.OKTA
                 vm.showOptionsEditorDialog.value = true
             },
-            onDismiss = { showHighOktaPicker.value = false }
+            onDismiss = { vm.showHighOktaPicker.value = false }
         )
-        showWindPicker.value -> MatrixPickerTarget(
+        vm.showWindPicker.value -> MatrixPickerTarget(
             title = "Wind direction",
             options = vm.windDirectionOptions.value,
-            selected = windDirection.value,
+            selected = vm.windDirection.value,
             columns = 3,
             isOkta = false,
             onSelect = {
-                windDirection.value = it
-                showWindPicker.value = false
-                advance(FKey.WIND_DIR)
+                vm.windDirection.value = it
+                vm.showWindPicker.value = false
+                onAdvance(FKey.WIND_DIR)
             },
             onEditOptions = {
                 vm.editingOptionCategory.value = EditableOptionCategory.WIND_DIR
                 vm.showOptionsEditorDialog.value = true
             },
-            onDismiss = { showWindPicker.value = false }
+            onDismiss = { vm.showWindPicker.value = false }
         )
-        showGroundPicker.value -> MatrixPickerTarget(
+        vm.showGroundPicker.value -> MatrixPickerTarget(
             title = "Ground condition",
             options = vm.groundOptions.value,
-            selected = ground.value,
+            selected = vm.ground.value,
             columns = 2,
             isOkta = false,
             onSelect = {
-                ground.value = it
-                showGroundPicker.value = false
-                advance(FKey.GROUND)
+                vm.ground.value = it
+                vm.showGroundPicker.value = false
+                onAdvance(FKey.GROUND)
             },
             onEditOptions = {
                 vm.editingOptionCategory.value = EditableOptionCategory.GROUND
                 vm.showOptionsEditorDialog.value = true
             },
-            onDismiss = { showGroundPicker.value = false }
+            onDismiss = { vm.showGroundPicker.value = false }
         )
         else -> null
     }
@@ -1326,52 +1427,53 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
         }
     }
 }
+
+@Composable
+private fun DeleteConfirmDialogHost(vm: ObservationViewModel) {
+    if (!vm.showDeleteConfirm.value) return
+    val records = vm.records.collectAsState().value
+    val vi = vm.viewIndex.value
+    val v = vi?.let { records.getOrNull(it) }
+    AlertDialog(
+        onDismissRequest = { vm.showDeleteConfirm.value = false },
+        shape = RoundedCornerShape(20.dp),
+        title = { Text("Delete this observation?") },
+        text = {
+            Text(
+                if (v != null)
+                    "${v.dateUtc} · ${v.synopticHourUtc} UTC will be permanently removed."
+                else "This observation will be permanently removed."
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.deleteCurrentRecord() }) {
+                Text("Delete", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { vm.showDeleteConfirm.value = false }) { Text("Cancel") }
+        }
+    )
 }
 
-    // ---------------- Delete confirmation ----------------
-    if (vm.showDeleteConfirm.value) {
-        val vi = viewIndex.value
-        val v = vi?.let { records.getOrNull(it) }
-        AlertDialog(
-            onDismissRequest = { vm.showDeleteConfirm.value = false },
-            shape = RoundedCornerShape(20.dp),
-            title = { Text("Delete this observation?") },
-            text = {
-                Text(
-                    if (v != null)
-                        "${v.dateUtc} · ${v.synopticHourUtc} UTC will be permanently removed."
-                    else "This observation will be permanently removed."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { vm.deleteCurrentRecord() }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.showDeleteConfirm.value = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    // ---------------- Dialogs ----------------
-    if (showHourPicker.value) {
-        HourPickerDialog(
-            autoHour = autoHour,
-            selectedHour = selectedHour,
-            isAuto = isAuto,
-            selectedDate = vm.selectedDate,
-            isAutoDate = vm.isAutoDate,
-            onPickHour = { picked ->
-                vm.selectHour(picked)
-                showHourPicker.value = false
-            },
-            onPickDate = { pickedDate ->
-                vm.setManualDate(pickedDate)
-            },
-            onDismiss = { showHourPicker.value = false }
-        )
-    }
+@Composable
+private fun HourPickerDialogHost(vm: ObservationViewModel) {
+    if (!vm.showHourPicker.value) return
+    HourPickerDialog(
+        autoHour = vm.autoHour,
+        selectedHour = vm.selectedHour,
+        isAuto = vm.isAuto,
+        selectedDate = vm.selectedDate,
+        isAutoDate = vm.isAutoDate,
+        onPickHour = { picked ->
+            vm.selectHour(picked)
+            vm.showHourPicker.value = false
+        },
+        onPickDate = { pickedDate ->
+            vm.setManualDate(pickedDate)
+        },
+        onDismiss = { vm.showHourPicker.value = false }
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1427,27 +1529,45 @@ private fun HistoryScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                 )
             }
         } else {
+            val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
+            val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
+            val primaryColor = MaterialTheme.colorScheme.primary
+            val outlineColor = MaterialTheme.colorScheme.outline
+            val cardBorder = remember(isGlassDark, isSoftDark, primaryColor, outlineColor) {
+                BorderStroke(
+                    1.dp,
+                    when {
+                        isGlassDark -> primaryColor.copy(alpha = 0.25f)
+                        isSoftDark -> SoftDarkBorder
+                        else -> outlineColor.copy(alpha = 0.5f)
+                    }
+                )
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(records, key = { it.id }) { rec ->
-                    val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
-                    val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
+                    val summary = remember(rec) {
+                        buildString {
+                            append("MSLP ")
+                            append(rec.mslp.ifBlank { "—" })
+                            append(" hPa · Wind ")
+                            append(rec.windSpeedKt.ifBlank { "–" })
+                            append(" kt @ ")
+                            append(rec.windDirectionCode.ifBlank { "–" })
+                            append(" · Temp ")
+                            append(rec.dryBulbC.ifBlank { "–" })
+                            append(" °C")
+                        }
+                    }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { vm.openRecord(rec) },
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            1.dp,
-                            when {
-                                isGlassDark -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                                isSoftDark -> SoftDarkBorder
-                                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                            }
-                        )
+                        border = cardBorder
                     ) {
                         Column(Modifier.padding(12.dp)) {
                             Row(
@@ -1486,17 +1606,7 @@ private fun HistoryScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                buildString {
-                                    append("MSLP ")
-                                    append(rec.mslp.ifBlank { "—" })
-                                    append(" hPa · Wind ")
-                                    append(rec.windSpeedKt.ifBlank { "–" })
-                                    append(" kt @ ")
-                                    append(rec.windDirectionCode.ifBlank { "–" })
-                                    append(" · Temp ")
-                                    append(rec.dryBulbC.ifBlank { "–" })
-                                    append(" °C")
-                                },
+                                summary,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     letterSpacing = (-0.1).sp
                                 ),
@@ -1593,7 +1703,7 @@ private fun TextFieldCell(
         singleLine = true,
         textStyle = CellTextStyle,
         shape = RoundedCornerShape(10.dp),
-        colors = cellFieldColors(),
+        colors = LocalCellFieldColors.current ?: cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
         ),
@@ -1607,17 +1717,18 @@ private fun TextFieldCell(
     )
 }
 
-private val SIGNED_INTEGER_REGEX = Regex("^-?\\d*$")
-private val CUSTOM_DECIMAL_REGEX = Regex("^-?\\d*(\\.\\d*)?$")
-
 internal fun isValidUnsignedIntegerInput(raw: String): Boolean =
     raw.all { it.isDigit() }
 
 internal fun isValidSignedIntegerInput(raw: String): Boolean =
-    SIGNED_INTEGER_REGEX.matches(raw)
+    REGEX_INT_SIGNED.matches(raw)
 
-internal fun decimalInputRegex(maxDecimals: Int): Regex =
-    if (maxDecimals <= 0) Regex("^-?\\d*$") else Regex("^-?\\d*(\\.\\d{0,$maxDecimals})?$")
+internal fun decimalInputRegex(maxDecimals: Int): Regex = when {
+    maxDecimals <= 0 -> REGEX_INT_SIGNED
+    maxDecimals == 1 -> REGEX_DECIMAL_1
+    maxDecimals == 2 -> REGEX_DECIMAL_2
+    else -> Regex("^-?\\d*(\\.\\d{0,$maxDecimals})?$")
+}
 
 internal fun isValidDecimalInput(raw: String, maxDecimals: Int = 1): Boolean =
     raw.isEmpty() || decimalInputRegex(maxDecimals).matches(raw)
@@ -1646,7 +1757,7 @@ private fun DecimalField(
         textStyle = CellTextStyle,
         isError = isError,
         shape = RoundedCornerShape(10.dp),
-        colors = cellFieldColors(),
+        colors = LocalCellFieldColors.current ?: cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Decimal,
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
@@ -1683,7 +1794,7 @@ private fun IntegerField(
         textStyle = CellTextStyle,
         isError = isError,
         shape = RoundedCornerShape(10.dp),
-        colors = cellFieldColors(),
+        colors = LocalCellFieldColors.current ?: cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Number,
             autoCorrect = false,
@@ -1723,7 +1834,7 @@ private fun VisibilityField(
         singleLine = true,
         textStyle = CellTextStyle,
         shape = RoundedCornerShape(10.dp),
-        colors = cellFieldColors(),
+        colors = LocalCellFieldColors.current ?: cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Number,
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
@@ -1758,7 +1869,7 @@ private fun PickerField(
             singleLine = true,
             textStyle = CellTextStyle,
             shape = RoundedCornerShape(10.dp),
-            colors = cellFieldColors(),
+            colors = LocalCellFieldColors.current ?: cellFieldColors(),
             keyboardOptions = KeyboardOptions(
                 imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
             ),
@@ -2887,7 +2998,7 @@ private fun SideNotepadPanel(
                             value = vm.customFieldValues[template.id] ?: "",
                             onValueChange = { newVal ->
                                 val filtered = when (template.type) {
-                                    CustomFieldType.DECIMAL -> if (newVal.isEmpty() || CUSTOM_DECIMAL_REGEX.matches(newVal)) newVal else vm.customFieldValues[template.id] ?: ""
+                                    CustomFieldType.DECIMAL -> if (newVal.isEmpty() || REGEX_DECIMAL_ANY.matches(newVal)) newVal else vm.customFieldValues[template.id] ?: ""
                                     CustomFieldType.INTEGER -> if (isValidSignedIntegerInput(newVal)) newVal else vm.customFieldValues[template.id] ?: ""
                                     CustomFieldType.TEXT -> newVal
                                 }
