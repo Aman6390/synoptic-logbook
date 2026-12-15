@@ -1171,7 +1171,7 @@ private fun SurfaceObservationCard(
             VisibilityField(vm.visibility, Modifier.weight(1f), focusLinks[FKey.VIS])
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            IntegerField("Wind kt", vm.windSpeed, Modifier.weight(1f), focusLinks[FKey.WIND_SPEED])
+            TextFieldCell("Wind kt", vm.windSpeed, Modifier.weight(1f), focusLinks[FKey.WIND_SPEED], keyboardType = KeyboardType.Number)
             PickerField(
                 "Wind dir", vm.windDirection, Modifier.weight(1f), focusLinks[FKey.WIND_DIR]
             ) {
@@ -1685,13 +1685,14 @@ private fun cellFieldColors(): androidx.compose.material3.TextFieldColors {
     )
 }
 
-/** Free-text field (used for cloud types, e.g. Cu, Sc, St). */
+/** Free-text field (used for cloud types, e.g. Cu, Sc, St, and wind speed). */
 @Composable
 private fun TextFieldCell(
     label: String,
     state: MutableState<String>,
     modifier: Modifier = Modifier,
-    focusLink: Pair<FocusRequester?, (() -> Unit)?>? = null
+    focusLink: Pair<FocusRequester?, (() -> Unit)?>? = null,
+    keyboardType: KeyboardType = KeyboardType.Text
 ) {
     val isLocked = LocalIsScreenLocked.current
     val fm = LocalFocusManager.current
@@ -1705,6 +1706,7 @@ private fun TextFieldCell(
         shape = RoundedCornerShape(10.dp),
         colors = LocalCellFieldColors.current ?: cellFieldColors(),
         keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
         ),
         keyboardActions = KeyboardActions(
@@ -1760,44 +1762,6 @@ private fun DecimalField(
         colors = LocalCellFieldColors.current ?: cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Decimal,
-            imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
-        ),
-        keyboardActions = KeyboardActions(
-            onNext = { focusLink?.second?.invoke() },
-            onDone = { fm.clearFocus() }
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .then(focusLink?.first?.let { Modifier.focusRequester(it) } ?: Modifier)
-    )
-}
-
-/** Whole-number field (wind speed only). */
-@Composable
-private fun IntegerField(
-    label: String,
-    state: MutableState<String>,
-    modifier: Modifier = Modifier,
-    focusLink: Pair<FocusRequester?, (() -> Unit)?>? = null,
-    isError: Boolean = false
-) {
-    val isLocked = LocalIsScreenLocked.current
-    val fm = LocalFocusManager.current
-    OutlinedTextField(
-        value = state.value,
-        onValueChange = { raw ->
-            if (isValidUnsignedIntegerInput(raw)) state.value = raw
-        },
-        readOnly = isLocked,
-        label = { Text(label, maxLines = 1) },
-        singleLine = true,
-        textStyle = CellTextStyle,
-        isError = isError,
-        shape = RoundedCornerShape(10.dp),
-        colors = LocalCellFieldColors.current ?: cellFieldColors(),
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Number,
-            autoCorrect = false,
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
         ),
         keyboardActions = KeyboardActions(
