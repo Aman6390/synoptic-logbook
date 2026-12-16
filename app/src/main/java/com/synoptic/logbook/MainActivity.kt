@@ -37,8 +37,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -55,6 +57,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -77,6 +80,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.material3.AlertDialog
@@ -147,6 +151,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -365,6 +370,38 @@ private fun themeAmber(colors: androidx.compose.material3.ColorScheme): Color =
 // Focus chain (FKey & FOCUS_CHAIN live in ObservationViewModel.kt)
 val LocalIsScreenLocked = compositionLocalOf { false }
 private val LocalCellFieldColors = staticCompositionLocalOf<TextFieldColors?> { null }
+
+private data class CompactMetrics(
+    val screenMarginH: Dp = 12.dp,
+    val screenMarginV: Dp = 4.dp,
+    val sectionGap: Dp = 6.dp,
+    val cardPaddingH: Dp = 10.dp,
+    val cardPaddingV: Dp = 6.dp,
+    val rowGap: Dp = 5.dp,
+    val fieldHeight: Dp = 44.dp
+)
+
+private val LocalCompactMetrics = staticCompositionLocalOf { CompactMetrics() }
+
+/** Computes viewport-fitted spacing and field height so all 5 synoptic cards fit without scrolling. */
+private fun computeCompactMetrics(availH: Dp): CompactMetrics {
+    val h = availH.value
+    val sectionGap = (h * 0.008f).coerceIn(4f, 8f)
+    val cardPadV = (h * 0.007f).coerceIn(4f, 8f)
+    val rowGap = (h * 0.006f).coerceIn(3f, 6f)
+    val topChromeH = 82f
+    val cardsChromeH = (4f * sectionGap) + (5f * (cardPadV * 2f + 15f)) + (4f * rowGap)
+    val fieldHeight = ((h - topChromeH - cardsChromeH) / 9f).coerceIn(38f, 52f)
+    return CompactMetrics(
+        screenMarginH = 12.dp,
+        screenMarginV = 4.dp,
+        sectionGap = sectionGap.dp,
+        cardPaddingH = 10.dp,
+        cardPaddingV = cardPadV.dp,
+        rowGap = rowGap.dp,
+        fieldHeight = fieldHeight.dp
+    )
+}
 
 private val REGEX_INT_SIGNED = Regex("^-?\\d*$")
 private val REGEX_DECIMAL_1 = Regex("^-?\\d*(\\.\\d{0,1})?$")
@@ -743,19 +780,22 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
 
     val fieldColors = cellFieldColors()
 
-    CompositionLocalProvider(
-        LocalIsScreenLocked provides vm.isScreenLocked.value,
-        LocalCellFieldColors provides fieldColors
-    ) {
-        Box(Modifier.fillMaxSize()) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val metrics = computeCompactMetrics(maxHeight)
+        CompositionLocalProvider(
+            LocalIsScreenLocked provides vm.isScreenLocked.value,
+            LocalCellFieldColors provides fieldColors,
+            LocalCompactMetrics provides metrics
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .padding(horizontal = metrics.screenMarginH, vertical = metrics.screenMarginV),
+                    verticalArrangement = Arrangement.spacedBy(metrics.sectionGap)
+                ) {
                 TopBarRow(
                     vm = vm,
                     isGlassDark = isGlassDark,
@@ -836,6 +876,7 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                 onAdvance = { key -> advanceWith(key, visibleChain, cursorOverrides) }
             )
         }
+    }
     }
 
     // ---------------- Delete confirmation ----------------
@@ -1161,18 +1202,19 @@ private fun SurfaceObservationCard(
     vm: ObservationViewModel,
     focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
 ) {
+    val rowGap = LocalCompactMetrics.current.rowGap
     SectionCard(title = "SURFACE OBSERVATION") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
             DecimalField("Dry bulb", vm.dryBulb, Modifier.weight(1f), focusLinks[FKey.DRY], isError = vm.dryBulbError)
             DecimalField("Wet bulb", vm.wetBulb, Modifier.weight(1f), focusLinks[FKey.WET], isError = vm.wetBulbError)
             DecimalField("Dew pt", vm.dewPoint, Modifier.weight(1f), focusLinks[FKey.DEW], isAutoComputed = true)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
             DecimalField("RH %", vm.rh, Modifier.weight(1f), focusLinks[FKey.RH], isAutoComputed = true)
             DecimalField("Vapour", vm.vapourPressure, Modifier.weight(1f), focusLinks[FKey.VAPOUR], maxDecimals = 2, isAutoComputed = true)
             VisibilityField(vm.visibility, Modifier.weight(1f), focusLinks[FKey.VIS])
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
             TextFieldCell("Wind kt", vm.windSpeed, Modifier.weight(1f), focusLinks[FKey.WIND_SPEED], keyboardType = KeyboardType.Number)
             PickerField(
                 "Wind dir", vm.windDirection, Modifier.weight(1f), focusLinks[FKey.WIND_DIR]
@@ -1183,12 +1225,12 @@ private fun SurfaceObservationCard(
                 vm.showTotalOktaPicker.value = true
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
             TextFieldCell("Low cloud", vm.lowCloudType, Modifier.weight(1f), focusLinks[FKey.LOW_CT])
             TextFieldCell("Med cloud", vm.mediumCloudType, Modifier.weight(1f), focusLinks[FKey.MED_CT])
             TextFieldCell("High cloud", vm.highCloudType, Modifier.weight(1f), focusLinks[FKey.HIGH_CT])
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
             PickerField("Low okta", vm.lowCloudAmount, Modifier.weight(1f), focusLinks[FKey.LOW_OKTA]) {
                 vm.showLowOktaPicker.value = true
             }
@@ -1225,14 +1267,12 @@ private fun PressureDiffField(
         isSoftDark -> SoftDarkBorder
         else -> AppleSnowBorder.copy(alpha = 0.85f)
     }
-    OutlinedTextField(
+    CompactOutlinedCell(
         value = pressureChange,
         onValueChange = {},
+        label = "Diff",
         readOnly = true,
-        label = { Text("Diff", maxLines = 1) },
-        singleLine = true,
-        textStyle = CellTextStyle.copy(color = diffColor),
-        shape = RoundedCornerShape(12.dp),
+        textColor = diffColor,
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = diffBorder,
             unfocusedBorderColor = diffBorder,
@@ -1240,7 +1280,7 @@ private fun PressureDiffField(
             unfocusedContainerColor = diffContainer,
             unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
         ),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier
     )
 }
 
@@ -1249,8 +1289,9 @@ private fun PressureCard(
     vm: ObservationViewModel,
     focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
 ) {
+    val rowGap = LocalCompactMetrics.current.rowGap
     SectionCard(title = "PRESSURE (hPa)") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
             DecimalField("SLP", vm.slp, Modifier.weight(1f), focusLinks[FKey.SLP], isError = vm.slpError)
             DecimalField("Past SLP", vm.pastSlp, Modifier.weight(1f), focusLinks[FKey.PAST_SLP], isError = vm.pastSlpError)
             PressureDiffField(vm = vm, modifier = Modifier.weight(1f))
@@ -1264,8 +1305,9 @@ private fun MaxMinCard(
     vm: ObservationViewModel,
     focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
 ) {
+    val rowGap = LocalCompactMetrics.current.rowGap
     SectionCard(title = "MAX / MIN TEMPS (°C)") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
             DecimalField("Max", vm.maxTemp, Modifier.weight(1f), focusLinks[FKey.MAX], isError = vm.maxTempError)
             DecimalField("Max set", vm.maxTempAfterSet, Modifier.weight(1f), focusLinks[FKey.MAX_SET], isError = vm.maxTempSetError)
             DecimalField("Min", vm.minTemp, Modifier.weight(1f), focusLinks[FKey.MIN], isError = vm.minTempError)
@@ -1279,8 +1321,9 @@ private fun RainGroundCard(
     vm: ObservationViewModel,
     focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
 ) {
+    val rowGap = LocalCompactMetrics.current.rowGap
     SectionCard(title = "RAIN & GROUND") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
             DecimalField("Rain (mm)", vm.rain, Modifier.weight(1f), focusLinks[FKey.RAIN], isError = vm.rainError)
             PickerField("Ground", vm.ground, Modifier.weight(1f), focusLinks[FKey.GROUND]) {
                 vm.showGroundPicker.value = true
@@ -1294,8 +1337,9 @@ private fun EvapWaterCard(
     vm: ObservationViewModel,
     focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
 ) {
+    val rowGap = LocalCompactMetrics.current.rowGap
     SectionCard(title = "EVAPORATION & WATER") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(rowGap)) {
             DecimalField("Evaporation (mm)", vm.evaporation, Modifier.weight(1f), focusLinks[FKey.EVAP])
             DecimalField("Water temp", vm.waterTemp, Modifier.weight(1f), focusLinks[FKey.WATER])
         }
@@ -1653,6 +1697,7 @@ private fun SectionCard(
 ) {
     val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
     val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
+    val metrics = LocalCompactMetrics.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -1673,13 +1718,13 @@ private fun SectionCard(
         }
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(horizontal = metrics.cardPaddingH, vertical = metrics.cardPaddingV),
+            verticalArrangement = Arrangement.spacedBy(metrics.rowGap)
         ) {
             Text(
                 (if (isGlassDark) "●  " else "") + title,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.2.sp
                 ),
@@ -1718,6 +1763,67 @@ private fun cellFieldColors(isAutoComputed: Boolean = false): androidx.compose.m
     )
 }
 
+/** Compact outlined cell sized by LocalCompactMetrics so all 5 cards fit on screen. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CompactOutlinedCell(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    readOnly: Boolean = false,
+    isError: Boolean = false,
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    colors: TextFieldColors = LocalCellFieldColors.current ?: cellFieldColors(),
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    focusRequester: FocusRequester? = null
+) {
+    val metrics = LocalCompactMetrics.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val fontSize = if (metrics.fieldHeight < 42.dp) 13.sp else 14.sp
+    val labelSize = if (metrics.fieldHeight < 42.dp) 10.sp else 11.sp
+    val shape = RoundedCornerShape(12.dp)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        readOnly = readOnly,
+        singleLine = true,
+        textStyle = CellTextStyle.copy(fontSize = fontSize, color = textColor),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        interactionSource = interactionSource,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(metrics.fieldHeight)
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier),
+        decorationBox = { innerTextField ->
+            OutlinedTextFieldDefaults.DecorationBox(
+                value = value,
+                visualTransformation = VisualTransformation.None,
+                innerTextField = innerTextField,
+                label = { Text(label, maxLines = 1, fontSize = labelSize) },
+                singleLine = true,
+                enabled = true,
+                isError = isError,
+                interactionSource = interactionSource,
+                colors = colors,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                container = {
+                    OutlinedTextFieldDefaults.ContainerBox(
+                        enabled = true,
+                        isError = isError,
+                        interactionSource = interactionSource,
+                        colors = colors,
+                        shape = shape
+                    )
+                }
+            )
+        }
+    )
+}
+
 /** Free-text field (used for cloud types, e.g. Cu, Sc, St, and wind speed). */
 @Composable
 private fun TextFieldCell(
@@ -1729,15 +1835,11 @@ private fun TextFieldCell(
 ) {
     val isLocked = LocalIsScreenLocked.current
     val fm = LocalFocusManager.current
-    OutlinedTextField(
+    CompactOutlinedCell(
         value = state.value,
         onValueChange = { state.value = it },
+        label = label,
         readOnly = isLocked,
-        label = { Text(label, maxLines = 1) },
-        singleLine = true,
-        textStyle = CellTextStyle,
-        shape = RoundedCornerShape(12.dp),
-        colors = LocalCellFieldColors.current ?: cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             keyboardType = keyboardType,
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
@@ -1746,9 +1848,8 @@ private fun TextFieldCell(
             onNext = { focusLink?.second?.invoke() },
             onDone = { fm.clearFocus() }
         ),
+        focusRequester = focusLink?.first,
         modifier = modifier
-            .fillMaxWidth()
-            .then(focusLink?.first?.let { Modifier.focusRequester(it) } ?: Modifier)
     )
 }
 
@@ -1782,17 +1883,14 @@ private fun DecimalField(
     val isLocked = LocalIsScreenLocked.current
     val fm = LocalFocusManager.current
     val decimalRegex = remember(maxDecimals) { decimalInputRegex(maxDecimals) }
-    OutlinedTextField(
+    CompactOutlinedCell(
         value = state.value,
         onValueChange = { raw ->
             if (raw.isEmpty() || decimalRegex.matches(raw)) state.value = raw
         },
+        label = label,
         readOnly = isLocked,
-        label = { Text(label, maxLines = 1) },
-        singleLine = true,
-        textStyle = CellTextStyle,
         isError = isError,
-        shape = RoundedCornerShape(12.dp),
         colors = if (isAutoComputed) cellFieldColors(isAutoComputed = true) else (LocalCellFieldColors.current ?: cellFieldColors()),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Decimal,
@@ -1802,9 +1900,8 @@ private fun DecimalField(
             onNext = { focusLink?.second?.invoke() },
             onDone = { fm.clearFocus() }
         ),
+        focusRequester = focusLink?.first,
         modifier = modifier
-            .fillMaxWidth()
-            .then(focusLink?.first?.let { Modifier.focusRequester(it) } ?: Modifier)
     )
 }
 
@@ -1817,7 +1914,7 @@ private fun VisibilityField(
 ) {
     val isLocked = LocalIsScreenLocked.current
     val fm = LocalFocusManager.current
-    OutlinedTextField(
+    CompactOutlinedCell(
         value = state.value,
         onValueChange = { raw ->
             val digits = raw.filter { it.isDigit() }.take(2)
@@ -1827,12 +1924,8 @@ private fun VisibilityField(
                 else -> if (digits.toInt() in 90..99) digits else state.value
             }
         },
+        label = "Visibility",
         readOnly = isLocked,
-        label = { Text("Visibility", maxLines = 1) },
-        singleLine = true,
-        textStyle = CellTextStyle,
-        shape = RoundedCornerShape(12.dp),
-        colors = LocalCellFieldColors.current ?: cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Number,
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
@@ -1841,9 +1934,8 @@ private fun VisibilityField(
             onNext = { focusLink?.second?.invoke() },
             onDone = { fm.clearFocus() }
         ),
+        focusRequester = focusLink?.first,
         modifier = modifier
-            .fillMaxWidth()
-            .then(focusLink?.first?.let { Modifier.focusRequester(it) } ?: Modifier)
     )
 }
 
@@ -1859,15 +1951,11 @@ private fun PickerField(
     val isLocked = LocalIsScreenLocked.current
     val fm = LocalFocusManager.current
     Box(modifier) {
-        OutlinedTextField(
+        CompactOutlinedCell(
             value = state.value,
             onValueChange = {},
+            label = label,
             readOnly = true,
-            label = { Text(label, maxLines = 1) },
-            singleLine = true,
-            textStyle = CellTextStyle,
-            shape = RoundedCornerShape(12.dp),
-            colors = LocalCellFieldColors.current ?: cellFieldColors(),
             keyboardOptions = KeyboardOptions(
                 imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
             ),
@@ -1875,9 +1963,7 @@ private fun PickerField(
                 onNext = { focusLink?.second?.invoke() },
                 onDone = { fm.clearFocus() }
             ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(focusLink?.first?.let { Modifier.focusRequester(it) } ?: Modifier)
+            focusRequester = focusLink?.first
         )
         Box(
             Modifier
