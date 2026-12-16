@@ -172,25 +172,25 @@ val GlassHudGreen = Color(0xFF00E676)
 val GlassHudAmber = Color(0xFFFFAB00)
 val GlassHudNeonRed = Color(0xFFFF3D71)
 
-val AppleSnowBackground = Color(0xFFF2F4F8)
-val AppleSnowSurface = Color(0xFFFFFFFF)
-val AppleSnowSurfaceVariant = Color(0xFFE8EDF4)
-val AppleSnowBorder = Color(0xFFD5DCE6)
-val AppleSnowTextPrimary = Color(0xFF141923)
-val AppleSnowTextSecondary = Color(0xFF657084)
+val AppleSnowBackground = Color(0xFFE4EBF2)
+val AppleSnowSurface = Color(0xFFF6F8FC)
+val AppleSnowSurfaceVariant = Color(0xFFFFFFFF)
+val AppleSnowBorder = Color(0xFFC8D3E3)
+val AppleSnowTextPrimary = Color(0xFF0F172A)
+val AppleSnowTextSecondary = Color(0xFF64748B)
 val AppleSystemBlue = Color(0xFF007AFF)
 
-val SoftDarkBackground = Color(0xFF151820)
-val SoftDarkSurface = Color(0xFF1D222C)
-val SoftDarkSurfaceVariant = Color(0xFF252B37)
-val SoftDarkBorder = Color(0xFF2C3342)
-val SoftDarkInputBorder = Color(0xFF323A4A)
-val SoftDarkPrimary = Color(0xFF6CA8FF)
+val SoftDarkBackground = Color(0xFF0A0D12)
+val SoftDarkSurface = Color(0xFF131822)
+val SoftDarkSurfaceVariant = Color(0xFF1E2636)
+val SoftDarkBorder = Color(0xFF232D3F)
+val SoftDarkInputBorder = Color(0xFF384760)
+val SoftDarkPrimary = Color(0xFF5EA3FF)
 val SoftDarkOnPrimary = Color(0xFF0C1524)
-val SoftDarkPrimaryContainer = Color(0xFF24344D)
-val SoftDarkOnPrimaryContainer = Color(0xFFBFD9FF)
-val SoftDarkTextPrimary = Color(0xFFE6EAF2)
-val SoftDarkTextSecondary = Color(0xFF909CB0)
+val SoftDarkPrimaryContainer = Color(0xFF1F324D)
+val SoftDarkOnPrimaryContainer = Color(0xFFCDE2FF)
+val SoftDarkTextPrimary = Color(0xFFF8FAFC)
+val SoftDarkTextSecondary = Color(0xFF94A3B8)
 val SoftDarkGreen = Color(0xFF5CE0A0)
 val SoftDarkAmber = Color(0xFFF0B865)
 val SoftDarkError = Color(0xFFF07A8E)
@@ -1211,6 +1211,18 @@ private fun PressureDiffField(
         pressureChange.startsWith("-") -> themeAmber(MaterialTheme.colorScheme)
         else -> MaterialTheme.colorScheme.onSurface
     }
+    val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
+    val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
+    val diffContainer = when {
+        isGlassDark -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+        isSoftDark -> Color(0xFF171E2B)
+        else -> Color(0xFFEDF2F8)
+    }
+    val diffBorder = when {
+        isGlassDark -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+        isSoftDark -> SoftDarkBorder
+        else -> AppleSnowBorder.copy(alpha = 0.85f)
+    }
     OutlinedTextField(
         value = pressureChange,
         onValueChange = {},
@@ -1220,10 +1232,10 @@ private fun PressureDiffField(
         textStyle = CellTextStyle.copy(color = diffColor),
         shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+            focusedBorderColor = diffBorder,
+            unfocusedBorderColor = diffBorder,
+            focusedContainerColor = diffContainer,
+            unfocusedContainerColor = diffContainer,
             unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
         ),
         modifier = modifier.fillMaxWidth()
@@ -1647,10 +1659,15 @@ private fun SectionCard(
             when {
                 isGlassDark -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
                 isSoftDark -> SoftDarkBorder
-                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                else -> AppleSnowBorder.copy(alpha = 0.75f)
             }
         ),
-        tonalElevation = 1.dp
+        tonalElevation = if (isGlassDark) 1.dp else 0.dp,
+        shadowElevation = when {
+            isGlassDark -> 0.dp
+            isSoftDark -> 6.dp
+            else -> 3.dp
+        }
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -1672,14 +1689,27 @@ private fun SectionCard(
 
 @Composable
 private fun cellFieldColors(): androidx.compose.material3.TextFieldColors {
+    val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
     val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
     return OutlinedTextFieldDefaults.colors(
         focusedBorderColor = MaterialTheme.colorScheme.primary,
-        unfocusedBorderColor = if (isSoftDark) SoftDarkInputBorder else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-        focusedContainerColor = if (isSoftDark) SoftDarkSurfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        unfocusedContainerColor = if (isSoftDark) SoftDarkSurfaceVariant.copy(alpha = 0.72f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f),
+        unfocusedBorderColor = when {
+            isGlassDark -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+            isSoftDark -> SoftDarkInputBorder
+            else -> AppleSnowBorder
+        },
+        focusedContainerColor = when {
+            isGlassDark -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            isSoftDark -> Color(0xFF232E42)
+            else -> Color(0xFFF5F9FF)
+        },
+        unfocusedContainerColor = when {
+            isGlassDark -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)
+            isSoftDark -> SoftDarkSurfaceVariant
+            else -> AppleSnowSurfaceVariant
+        },
         errorBorderColor = MaterialTheme.colorScheme.error,
-        errorContainerColor = MaterialTheme.colorScheme.error.copy(alpha = if (isSoftDark) 0.14f else 0.08f),
+        errorContainerColor = MaterialTheme.colorScheme.error.copy(alpha = if (isSoftDark) 0.16f else 0.08f),
         focusedLabelColor = MaterialTheme.colorScheme.primary,
         unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -3147,10 +3177,24 @@ private fun CustomBoxItem(
     val accent = MaterialTheme.colorScheme.primary
     val green = themeGreen(MaterialTheme.colorScheme)
     val amber = themeAmber(MaterialTheme.colorScheme)
+    val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
+    val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        color = when {
+            isGlassDark -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
+            isSoftDark -> SoftDarkSurfaceVariant
+            else -> AppleSnowSurfaceVariant
+        },
+        border = BorderStroke(
+            1.dp,
+            when {
+                isGlassDark -> accent.copy(alpha = 0.25f)
+                isSoftDark -> SoftDarkInputBorder
+                else -> AppleSnowBorder
+            }
+        ),
+        shadowElevation = if (isGlassDark) 0.dp else 2.dp,
         shape = RoundedCornerShape(12.dp)
     ) {
         Column(Modifier.padding(10.dp)) {
