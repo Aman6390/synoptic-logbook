@@ -172,28 +172,30 @@ val GlassHudGreen = Color(0xFF00E676)
 val GlassHudAmber = Color(0xFFFFAB00)
 val GlassHudNeonRed = Color(0xFFFF3D71)
 
-val AppleSnowBackground = Color(0xFFE4EBF2)
-val AppleSnowSurface = Color(0xFFF6F8FC)
+val AppleSnowBackground = Color(0xFFE8EEF5)
+val AppleSnowSurface = Color(0xFFF8FAFC)
 val AppleSnowSurfaceVariant = Color(0xFFFFFFFF)
-val AppleSnowBorder = Color(0xFFC8D3E3)
+val AppleSnowAutoSurface = Color(0xFFEFF4FA)
+val AppleSnowBorder = Color(0xFFCBD5E1)
 val AppleSnowTextPrimary = Color(0xFF0F172A)
-val AppleSnowTextSecondary = Color(0xFF64748B)
-val AppleSystemBlue = Color(0xFF007AFF)
+val AppleSnowTextSecondary = Color(0xFF475569)
+val AppleSystemBlue = Color(0xFF1E40AF)
 
-val SoftDarkBackground = Color(0xFF0A0D12)
-val SoftDarkSurface = Color(0xFF131822)
-val SoftDarkSurfaceVariant = Color(0xFF1E2636)
-val SoftDarkBorder = Color(0xFF232D3F)
-val SoftDarkInputBorder = Color(0xFF384760)
-val SoftDarkPrimary = Color(0xFF5EA3FF)
-val SoftDarkOnPrimary = Color(0xFF0C1524)
-val SoftDarkPrimaryContainer = Color(0xFF1F324D)
-val SoftDarkOnPrimaryContainer = Color(0xFFCDE2FF)
+val SoftDarkBackground = Color(0xFF090D16)
+val SoftDarkSurface = Color(0xFF111827)
+val SoftDarkSurfaceVariant = Color(0xFF1B2436)
+val SoftDarkAutoSurface = Color(0xFF141C2B)
+val SoftDarkBorder = Color(0xFF1F2937)
+val SoftDarkInputBorder = Color(0xFF334155)
+val SoftDarkPrimary = Color(0xFF3B82F6)
+val SoftDarkOnPrimary = Color(0xFFFFFFFF)
+val SoftDarkPrimaryContainer = Color(0xFF1E3A8A)
+val SoftDarkOnPrimaryContainer = Color(0xFFDBEAFE)
 val SoftDarkTextPrimary = Color(0xFFF8FAFC)
 val SoftDarkTextSecondary = Color(0xFF94A3B8)
-val SoftDarkGreen = Color(0xFF5CE0A0)
-val SoftDarkAmber = Color(0xFFF0B865)
-val SoftDarkError = Color(0xFFF07A8E)
+val SoftDarkGreen = Color(0xFF10B981)
+val SoftDarkAmber = Color(0xFFF59E0B)
+val SoftDarkError = Color(0xFFEF4444)
 
 val IconLockOpen: ImageVector by lazy {
     ImageVector.Builder(
@@ -321,8 +323,8 @@ private val GlassDarkColorScheme = darkColorScheme(
 private val AppleLightColorScheme = lightColorScheme(
     primary = AppleSystemBlue,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE1EFFF),
-    onPrimaryContainer = Color(0xFF004EA3),
+    primaryContainer = Color(0xFFDBEAFE),
+    onPrimaryContainer = Color(0xFF1E3A8A),
     background = AppleSnowBackground,
     onBackground = AppleSnowTextPrimary,
     surface = AppleSnowSurface,
@@ -330,7 +332,7 @@ private val AppleLightColorScheme = lightColorScheme(
     surfaceVariant = AppleSnowSurfaceVariant,
     onSurfaceVariant = AppleSnowTextSecondary,
     outline = AppleSnowBorder,
-    error = GlassHudNeonRed,
+    error = SoftDarkError,
     onError = Color.White
 )
 
@@ -751,8 +753,8 @@ private fun LogbookScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .imePadding()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 TopBarRow(
                     vm = vm,
@@ -1160,17 +1162,17 @@ private fun SurfaceObservationCard(
     focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
 ) {
     SectionCard(title = "SURFACE OBSERVATION") {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DecimalField("Dry bulb", vm.dryBulb, Modifier.weight(1f), focusLinks[FKey.DRY], isError = vm.dryBulbError)
             DecimalField("Wet bulb", vm.wetBulb, Modifier.weight(1f), focusLinks[FKey.WET], isError = vm.wetBulbError)
-            DecimalField("Dew pt", vm.dewPoint, Modifier.weight(1f), focusLinks[FKey.DEW])
+            DecimalField("Dew pt", vm.dewPoint, Modifier.weight(1f), focusLinks[FKey.DEW], isAutoComputed = true)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DecimalField("RH %", vm.rh, Modifier.weight(1f), focusLinks[FKey.RH])
-            DecimalField("Vapour", vm.vapourPressure, Modifier.weight(1f), focusLinks[FKey.VAPOUR], maxDecimals = 2)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DecimalField("RH %", vm.rh, Modifier.weight(1f), focusLinks[FKey.RH], isAutoComputed = true)
+            DecimalField("Vapour", vm.vapourPressure, Modifier.weight(1f), focusLinks[FKey.VAPOUR], maxDecimals = 2, isAutoComputed = true)
             VisibilityField(vm.visibility, Modifier.weight(1f), focusLinks[FKey.VIS])
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextFieldCell("Wind kt", vm.windSpeed, Modifier.weight(1f), focusLinks[FKey.WIND_SPEED], keyboardType = KeyboardType.Number)
             PickerField(
                 "Wind dir", vm.windDirection, Modifier.weight(1f), focusLinks[FKey.WIND_DIR]
@@ -1181,12 +1183,12 @@ private fun SurfaceObservationCard(
                 vm.showTotalOktaPicker.value = true
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextFieldCell("Low cloud", vm.lowCloudType, Modifier.weight(1f), focusLinks[FKey.LOW_CT])
             TextFieldCell("Med cloud", vm.mediumCloudType, Modifier.weight(1f), focusLinks[FKey.MED_CT])
             TextFieldCell("High cloud", vm.highCloudType, Modifier.weight(1f), focusLinks[FKey.HIGH_CT])
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PickerField("Low okta", vm.lowCloudAmount, Modifier.weight(1f), focusLinks[FKey.LOW_OKTA]) {
                 vm.showLowOktaPicker.value = true
             }
@@ -1215,8 +1217,8 @@ private fun PressureDiffField(
     val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
     val diffContainer = when {
         isGlassDark -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-        isSoftDark -> Color(0xFF171E2B)
-        else -> Color(0xFFEDF2F8)
+        isSoftDark -> SoftDarkAutoSurface
+        else -> AppleSnowAutoSurface
     }
     val diffBorder = when {
         isGlassDark -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
@@ -1230,7 +1232,7 @@ private fun PressureDiffField(
         label = { Text("Diff", maxLines = 1) },
         singleLine = true,
         textStyle = CellTextStyle.copy(color = diffColor),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = diffBorder,
             unfocusedBorderColor = diffBorder,
@@ -1248,11 +1250,11 @@ private fun PressureCard(
     focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
 ) {
     SectionCard(title = "PRESSURE (hPa)") {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DecimalField("SLP", vm.slp, Modifier.weight(1f), focusLinks[FKey.SLP], isError = vm.slpError)
             DecimalField("Past SLP", vm.pastSlp, Modifier.weight(1f), focusLinks[FKey.PAST_SLP], isError = vm.pastSlpError)
             PressureDiffField(vm = vm, modifier = Modifier.weight(1f))
-            DecimalField("MSLP", vm.mslp, Modifier.weight(1f), focusLinks[FKey.MSLP])
+            DecimalField("MSLP", vm.mslp, Modifier.weight(1f), focusLinks[FKey.MSLP], isAutoComputed = true)
         }
     }
 }
@@ -1263,7 +1265,7 @@ private fun MaxMinCard(
     focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
 ) {
     SectionCard(title = "MAX / MIN TEMPS (°C)") {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DecimalField("Max", vm.maxTemp, Modifier.weight(1f), focusLinks[FKey.MAX], isError = vm.maxTempError)
             DecimalField("Max set", vm.maxTempAfterSet, Modifier.weight(1f), focusLinks[FKey.MAX_SET], isError = vm.maxTempSetError)
             DecimalField("Min", vm.minTemp, Modifier.weight(1f), focusLinks[FKey.MIN], isError = vm.minTempError)
@@ -1278,7 +1280,7 @@ private fun RainGroundCard(
     focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
 ) {
     SectionCard(title = "RAIN & GROUND") {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DecimalField("Rain (mm)", vm.rain, Modifier.weight(1f), focusLinks[FKey.RAIN], isError = vm.rainError)
             PickerField("Ground", vm.ground, Modifier.weight(1f), focusLinks[FKey.GROUND]) {
                 vm.showGroundPicker.value = true
@@ -1293,7 +1295,7 @@ private fun EvapWaterCard(
     focusLinks: Map<FKey, Pair<FocusRequester?, (() -> Unit)?>>
 ) {
     SectionCard(title = "EVAPORATION & WATER") {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DecimalField("Evaporation (mm)", vm.evaporation, Modifier.weight(1f), focusLinks[FKey.EVAP])
             DecimalField("Water temp", vm.waterTemp, Modifier.weight(1f), focusLinks[FKey.WATER])
         }
@@ -1637,9 +1639,10 @@ private fun HistoryScreen(vm: ObservationViewModel, onMenuClick: () -> Unit) {
 // ---------------------------------------------------------------------------
 /** Shared input typography: clean proportional system font with optical weights and tight tracking. */
 private val CellTextStyle = TextStyle(
-    fontSize = 14.sp,
+    fontSize = 15.sp,
     fontWeight = FontWeight.SemiBold,
-    fontFamily = FontFamily.Default,
+    fontFamily = FontFamily.Monospace,
+    fontFeatureSettings = "tnum",
     letterSpacing = (-0.2).sp
 )
 
@@ -1659,7 +1662,7 @@ private fun SectionCard(
             when {
                 isGlassDark -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
                 isSoftDark -> SoftDarkBorder
-                else -> AppleSnowBorder.copy(alpha = 0.75f)
+                else -> AppleSnowBorder.copy(alpha = 0.8f)
             }
         ),
         tonalElevation = if (isGlassDark) 1.dp else 0.dp,
@@ -1670,15 +1673,15 @@ private fun SectionCard(
         }
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 (if (isGlassDark) "●  " else "") + title,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.1.sp
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
                 ),
                 color = MaterialTheme.colorScheme.primary
             )
@@ -1688,25 +1691,25 @@ private fun SectionCard(
 }
 
 @Composable
-private fun cellFieldColors(): androidx.compose.material3.TextFieldColors {
+private fun cellFieldColors(isAutoComputed: Boolean = false): androidx.compose.material3.TextFieldColors {
     val isGlassDark = MaterialTheme.colorScheme.background == GlassPitchBlack
     val isSoftDark = isSoftDarkTheme(MaterialTheme.colorScheme)
     return OutlinedTextFieldDefaults.colors(
         focusedBorderColor = MaterialTheme.colorScheme.primary,
         unfocusedBorderColor = when {
             isGlassDark -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-            isSoftDark -> SoftDarkInputBorder
-            else -> AppleSnowBorder
+            isSoftDark -> if (isAutoComputed) SoftDarkBorder else SoftDarkInputBorder
+            else -> if (isAutoComputed) AppleSnowBorder.copy(alpha = 0.85f) else AppleSnowBorder
         },
         focusedContainerColor = when {
             isGlassDark -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-            isSoftDark -> Color(0xFF232E42)
-            else -> Color(0xFFF5F9FF)
+            isSoftDark -> Color(0xFF1F2B40)
+            else -> Color(0xFFF0F6FF)
         },
         unfocusedContainerColor = when {
             isGlassDark -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)
-            isSoftDark -> SoftDarkSurfaceVariant
-            else -> AppleSnowSurfaceVariant
+            isSoftDark -> if (isAutoComputed) SoftDarkAutoSurface else SoftDarkSurfaceVariant
+            else -> if (isAutoComputed) AppleSnowAutoSurface else AppleSnowSurfaceVariant
         },
         errorBorderColor = MaterialTheme.colorScheme.error,
         errorContainerColor = MaterialTheme.colorScheme.error.copy(alpha = if (isSoftDark) 0.16f else 0.08f),
@@ -1733,7 +1736,7 @@ private fun TextFieldCell(
         label = { Text(label, maxLines = 1) },
         singleLine = true,
         textStyle = CellTextStyle,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = LocalCellFieldColors.current ?: cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             keyboardType = keyboardType,
@@ -1773,7 +1776,8 @@ private fun DecimalField(
     modifier: Modifier = Modifier,
     focusLink: Pair<FocusRequester?, (() -> Unit)?>? = null,
     isError: Boolean = false,
-    maxDecimals: Int = 1
+    maxDecimals: Int = 1,
+    isAutoComputed: Boolean = false
 ) {
     val isLocked = LocalIsScreenLocked.current
     val fm = LocalFocusManager.current
@@ -1788,8 +1792,8 @@ private fun DecimalField(
         singleLine = true,
         textStyle = CellTextStyle,
         isError = isError,
-        shape = RoundedCornerShape(10.dp),
-        colors = LocalCellFieldColors.current ?: cellFieldColors(),
+        shape = RoundedCornerShape(12.dp),
+        colors = if (isAutoComputed) cellFieldColors(isAutoComputed = true) else (LocalCellFieldColors.current ?: cellFieldColors()),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Decimal,
             imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
@@ -1827,7 +1831,7 @@ private fun VisibilityField(
         label = { Text("Visibility", maxLines = 1) },
         singleLine = true,
         textStyle = CellTextStyle,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         colors = LocalCellFieldColors.current ?: cellFieldColors(),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Number,
@@ -1862,7 +1866,7 @@ private fun PickerField(
             label = { Text(label, maxLines = 1) },
             singleLine = true,
             textStyle = CellTextStyle,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             colors = LocalCellFieldColors.current ?: cellFieldColors(),
             keyboardOptions = KeyboardOptions(
                 imeAction = if (focusLink?.second != null) ImeAction.Next else ImeAction.Done
