@@ -51,7 +51,8 @@ jobs:
         run: |
           TAG_NAME="${GITHUB_REF_NAME:-latest}"
           cp app/build/outputs/apk/release/app-release.apk "synoptic-logbook-${TAG_NAME}.apk"
-          echo "Generated synoptic-logbook-${TAG_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "synoptic-logbook-latest.apk"
+          echo "Generated synoptic-logbook-${TAG_NAME}.apk and synoptic-logbook-latest.apk"
 
       - name: Create GitHub Release & Upload APK
         uses: softprops/action-gh-release@v2

@@ -29,6 +29,28 @@ object UpdateManager {
     private const val GITHUB_REPO_NAME = "synoptic-logbook"
     private const val GITHUB_API_URL =
         "https://api.github.com/repos/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/latest"
+    const val APP_DOWNLOAD_URL =
+        "https://github.com/$GITHUB_REPO_OWNER/$GITHUB_REPO_NAME/releases/latest/download/synoptic-logbook-latest.apk"
+
+    fun buildShareText(): String =
+        "Download Synoptic Pad:\n$APP_DOWNLOAD_URL"
+
+    /** Shares the constant latest-release APK download link via the Android share sheet. */
+    fun shareApp(context: Context) {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Synoptic Pad")
+            putExtra(Intent.EXTRA_TEXT, buildShareText())
+        }
+        val chooser = Intent.createChooser(shareIntent, "Share Synoptic Pad").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(chooser)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
 
     /**
      * Checks the GitHub Releases API for the latest release.

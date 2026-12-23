@@ -525,6 +525,26 @@ class MainActivity : ComponentActivity() {
                                         vm.showSettingsDialog.value = true
                                     }
                                 )
+
+                                // Share app download link (constant latest-release URL)
+                                NavigationDrawerItem(
+                                    label = {
+                                        Column {
+                                            Text("Share App")
+                                            Text(
+                                                "Send download link",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    icon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                                    selected = false,
+                                    onClick = {
+                                        scope.launch { drawerState.close() }
+                                        UpdateManager.shareApp(context)
+                                    }
+                                )
                             }
                         }
                     ) {
